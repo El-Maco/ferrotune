@@ -19,7 +19,8 @@ env:
 jobs:
   backend:
     name: Backend (${{ matrix.database }})
-    runs-on: ubuntu-latest
+    # Hurl's .deb depends on libxml2, which newer Ubuntu releases renamed.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
