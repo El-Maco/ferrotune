@@ -170,7 +170,8 @@ jobs:
 
   build-image:
     name: Build & (optionally) push image
-    runs-on: ubuntu-latest
+    # audiopus_sys bundles an Opus that CMake 4 (newer Ubuntu) refuses to build.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Only publish (and deploy) an image whose backend checks (unit tests and
     # the Hurl API suite against SQLite and Postgres) passed. The client E2E
