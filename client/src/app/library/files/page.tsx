@@ -100,6 +100,7 @@ function directoryChildToSong(child: DirectoryChildPaged): Song | null {
     computedReplayGainTrackGain: null,
     computedReplayGainTrackPeak: null,
     playStarts: null,
+    listeningSeconds: null,
     likeCount: null,
     lastLiked: null,
   };

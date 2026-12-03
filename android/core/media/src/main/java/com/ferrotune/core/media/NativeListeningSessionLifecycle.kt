@@ -3,74 +3,81 @@ package com.ferrotune.core.media
 import kotlin.math.roundToLong
 
 internal data class NativeListeningUpdate(
-    val generation: Long,
     val songId: String,
+    /** When the play began; with the song it identifies the play on the server. */
+    val startedAtMs: Long,
     val durationSeconds: Long,
-    val finalize: Boolean,
     val skipped: Boolean,
 )
 
 /**
- * Pure state machine for native listening-session accounting. Updates come
- * only at pauses and track changes, where the app reports to the server
+ * Pure state machine for native listening-session accounting. Updates to send
+ * come only at pauses and track changes, where the app reports to the server
  * anyway: a periodic update would wake the radio on its own every minute.
- * Listening time of a track the app dies in the middle of is lost.
+ * [checkpoint] hands out the same totals in between, to keep on the device in
+ * case the app dies in the middle of a track.
  */
 internal class NativeListeningSessionLifecycle(
     private val minimumDurationMs: Long = 5_000L,
+    private val checkpointIntervalMs: Long = 30_000L,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private var nextGeneration = 0L
-    private var generation = 0L
     private var songId: String? = null
+    private var startedAtMs = 0L
     private var accumulatedMs = 0L
-    private var lastScheduledMs = 0L
+    private var lastReportedMs = 0L
+    private var lastCheckpointMs = 0L
+    private var skipped = false
 
+    /** The player moved to [nextSongId]; the same song again is a seek or reload. */
     fun changeTrack(nextSongId: String?): NativeListeningUpdate? {
         if (songId == nextSongId) return null
+        return startPlay(nextSongId)
+    }
 
-        val finalUpdate = finish()
-        if (nextSongId != null) {
-            nextGeneration += 1
-            generation = nextGeneration
-            songId = nextSongId
-            accumulatedMs = 0
-            lastScheduledMs = 0
-        }
-        return finalUpdate
+    /** The song starts over as a new play (repeat one, or queued twice in a row). */
+    fun repeatTrack(): NativeListeningUpdate? = startPlay(songId)
+
+    /** The user skipped the current play. */
+    fun markSkipped() {
+        skipped = true
     }
 
     fun addProgress(elapsedMs: Long) {
-        if (songId == null) return
-        accumulatedMs += elapsedMs.coerceAtLeast(0)
+        if (songId == null || elapsedMs <= 0) return
+        if (accumulatedMs == 0L) startedAtMs = now() - elapsedMs
+        accumulatedMs += elapsedMs
     }
 
     fun snapshot(): NativeListeningUpdate? {
-        if (accumulatedMs < minimumDurationMs || accumulatedMs <= lastScheduledMs) {
-            return null
-        }
-        return createUpdate(finalize = false, skipped = false)
+        if (accumulatedMs <= lastReportedMs) return null
+        return update()?.also { lastReportedMs = accumulatedMs }
     }
 
-    fun finish(skipped: Boolean = false): NativeListeningUpdate? {
-        val update = if (accumulatedMs >= minimumDurationMs) {
-            createUpdate(finalize = true, skipped = skipped)
-        } else {
-            null
-        }
-        songId = null
+    fun checkpoint(): NativeListeningUpdate? {
+        if (accumulatedMs - maxOf(lastCheckpointMs, lastReportedMs) < checkpointIntervalMs) return null
+        return update()?.also { lastCheckpointMs = accumulatedMs }
+    }
+
+    fun finish(): NativeListeningUpdate? = startPlay(null)
+
+    private fun startPlay(nextSongId: String?): NativeListeningUpdate? {
+        val finalUpdate = update()
+        songId = nextSongId
         accumulatedMs = 0
-        lastScheduledMs = 0
-        return update
+        lastReportedMs = 0
+        lastCheckpointMs = 0
+        skipped = false
+        return finalUpdate
     }
 
-    private fun createUpdate(finalize: Boolean, skipped: Boolean): NativeListeningUpdate {
-        val currentSongId = checkNotNull(songId)
-        lastScheduledMs = accumulatedMs
+    private fun update(): NativeListeningUpdate? {
+        val currentSongId = songId ?: return null
+        if (accumulatedMs < minimumDurationMs) return null
         return NativeListeningUpdate(
-            generation = generation,
             songId = currentSongId,
-            durationSeconds = (accumulatedMs / 1000.0).roundToLong().coerceAtLeast(1L),
-            finalize = finalize,
+            startedAtMs = startedAtMs,
+            durationSeconds = (accumulatedMs / 1000.0).roundToLong(),
             skipped = skipped,
         )
     }

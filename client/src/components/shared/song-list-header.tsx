@@ -193,6 +193,15 @@ export function SongListHeader({
             onSort={handleSort}
           />
         )}
+        {columnVisibility.listeningTime && (
+          <SortableHeader
+            field="listeningTime"
+            label="Listened"
+            width="w-16"
+            sortConfig={sortConfig}
+            onSort={handleSort}
+          />
+        )}
         {columnVisibility.likes && (
           <SortableHeader
             field="likes"

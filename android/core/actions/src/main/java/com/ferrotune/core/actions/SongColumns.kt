@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -33,6 +34,7 @@ import com.ferrotune.core.designsystem.components.MediaActionRow
 import com.ferrotune.core.designsystem.components.MediaActionSeparator
 import com.ferrotune.core.designsystem.components.MediaActionSheet
 import com.ferrotune.core.designsystem.components.TrackListHeader
+import com.ferrotune.core.designsystem.components.formatClockDuration
 import com.ferrotune.core.network.SongColumn
 import com.ferrotune.core.network.SongColumnsPreferencesRepository
 import com.ferrotune.core.network.SongListView
@@ -176,6 +178,9 @@ fun songColumnDetails(
         val plays = song.playCount ?: 0
         add(if (plays == 1L) "1 play" else "$plays plays")
     }
+    if (SongColumn.LISTENING_TIME in columns) {
+        song.listeningSeconds?.takeIf { it > 0 }?.let { add("${formatClockDuration(it * 1000)} listened") }
+    }
     if (SongColumn.LIKES in columns) add(if (likeCount == 1) "1 like" else "$likeCount likes")
     if (SongColumn.RATING in columns) song.userRating?.takeIf { it > 0 }?.let { add("★ $it") }
     if (SongColumn.FORMAT in columns) {
@@ -209,6 +214,7 @@ private val SongColumn.icon
         SongColumn.YEAR -> Icons.Filled.CalendarMonth
         SongColumn.GENRE -> Icons.Filled.Category
         SongColumn.PLAY_COUNT -> Icons.Filled.BarChart
+        SongColumn.LISTENING_TIME -> Icons.Filled.Headphones
         SongColumn.LIKES -> HeartPlusIcon
         SongColumn.RATING -> Icons.Filled.Star
         SongColumn.FORMAT -> Icons.Filled.GraphicEq

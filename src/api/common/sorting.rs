@@ -148,6 +148,10 @@ pub fn sort_songs(mut songs: Vec<Song>, sort: Option<&str>, sort_dir: Option<&st
             "dateAdded" | "created" => a.created_at.cmp(&b.created_at),
             "playCount" => a.play_count.unwrap_or(0).cmp(&b.play_count.unwrap_or(0)),
             "playStarts" => a.play_starts.unwrap_or(0).cmp(&b.play_starts.unwrap_or(0)),
+            "listeningTime" => a
+                .listening_seconds
+                .unwrap_or(0)
+                .cmp(&b.listening_seconds.unwrap_or(0)),
             "likes" => a
                 .like_count
                 .unwrap_or(0)
@@ -383,6 +387,7 @@ mod tests {
             last_played: None,
             starred_at: None,
             play_starts: None,
+            listening_seconds: None,
             like_count: None,
             last_liked: None,
         }

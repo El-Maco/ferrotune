@@ -1159,6 +1159,7 @@ fn test_postgres_listening_handlers_work() {
             Json(LogListeningRequest {
                 song_id: song_1.clone(),
                 duration_seconds: 60,
+                started_at: None,
                 session_id: None,
                 skipped: false,
             }),
@@ -1173,6 +1174,7 @@ fn test_postgres_listening_handlers_work() {
             Json(LogListeningRequest {
                 song_id: song_1.clone(),
                 duration_seconds: 90,
+                started_at: None,
                 session_id: Some(created.session_id),
                 skipped: true,
             }),

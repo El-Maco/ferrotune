@@ -1,13 +1,23 @@
 import { getClient } from "@/lib/api/client";
 
 const LISTENING_UPDATE_INTERVAL_MS = 60000; // Update every 60 seconds
+const MIN_REPORTED_SECONDS = 5;
 const SCROBBLE_REQUEST_STALE_MS = 30000;
 
-// Module-level state for listening time tracking
-export let playbackStartTime: number | null = null;
-export let playbackStartSongId: string | null = null;
-export let accumulatedPlayTime: number = 0;
-export let currentListeningSessionId: number | null = null;
+/** One play of one song, from its first second until the next track starts. */
+interface TrackedPlay {
+  songId: string;
+  /** When the play began; the server keeps one session per song and start. */
+  startedAt: number;
+  listenedSeconds: number;
+}
+
+let currentPlay: TrackedPlay | null = null;
+/** Last playback position seen while playing; null while paused. */
+let lastSample: { mediaSeconds: number; clockMs: number } | null = null;
+// Reports go out one at a time, so the server never sees two first reports of
+// one play at once, or an older total after a newer one.
+let reportQueue: Promise<void> = Promise.resolve();
 let listeningUpdateInterval: ReturnType<typeof setInterval> | null = null;
 let pendingScrobbleRequest: {
   requestId: number;
@@ -15,13 +25,6 @@ let pendingScrobbleRequest: {
   startedAtMs: number;
 } | null = null;
 let nextPendingScrobbleRequestId = 1;
-
-function resetListeningTracking(): void {
-  playbackStartTime = null;
-  playbackStartSongId = null;
-  accumulatedPlayTime = 0;
-  currentListeningSessionId = null;
-}
 
 function hasPendingScrobbleRequestForSong(songId: string): boolean {
   if (!pendingScrobbleRequest) {
@@ -55,41 +58,78 @@ function finishPendingScrobbleRequest(requestId: number): void {
   }
 }
 
-/** Calculates the total listening time for the current session. */
-export function calculateTotalListeningSeconds(): number {
-  let totalSeconds = accumulatedPlayTime;
-  if (playbackStartTime !== null) {
-    totalSeconds += (Date.now() - playbackStartTime) / 1000;
+/** Playback of `songId` started or resumed at `mediaSeconds`. */
+export function startListening(songId: string, mediaSeconds: number): void {
+  if (currentPlay?.songId !== songId) {
+    currentPlay = { songId, startedAt: Date.now(), listenedSeconds: 0 };
   }
-  return totalSeconds;
+  lastSample = { mediaSeconds, clockMs: performance.now() };
 }
 
 /**
- * Updates the listening session with current accumulated time.
- * Called periodically during playback and on pause.
+ * Adds the time listened since the last sample: what both the playback
+ * position and the clock advanced. The position alone jumps on seeks, and the
+ * clock alone keeps running while a stream hangs or the computer sleeps.
  */
-export async function updateListeningSession(): Promise<void> {
-  if (!playbackStartSongId) return;
+export function trackListening(mediaSeconds: number): void {
+  if (!currentPlay || !lastSample) return;
+  const clockMs = performance.now();
+  currentPlay.listenedSeconds += Math.max(
+    0,
+    Math.min(
+      mediaSeconds - lastSample.mediaSeconds,
+      (clockMs - lastSample.clockMs) / 1000,
+    ),
+  );
+  lastSample = { mediaSeconds, clockMs };
+}
 
-  const totalSeconds = calculateTotalListeningSeconds();
+/** Playback paused at `mediaSeconds`: reports the time listened so far. */
+export function pauseListening(mediaSeconds: number): void {
+  stopListeningUpdateInterval();
+  if (!lastSample) return;
+  trackListening(mediaSeconds);
+  lastSample = null;
+  updateListeningSession();
+}
 
-  // Only update if listened for at least 5 seconds
-  if (totalSeconds < 5) return;
+function reportPlay(
+  play: TrackedPlay,
+  { skipped = false, keepalive = false } = {},
+): void {
+  if (play.listenedSeconds < MIN_REPORTED_SECONDS) return;
+  const client = getClient();
+  if (!client) return;
 
-  try {
-    const client = getClient();
-    if (client) {
-      const response = await client.logListening(
-        playbackStartSongId,
-        Math.round(totalSeconds),
-        currentListeningSessionId ?? undefined,
-      );
-      // Store the session ID for subsequent updates
-      currentListeningSessionId = response.sessionId;
+  const report = {
+    songId: play.songId,
+    startedAt: play.startedAt,
+    durationSeconds: Math.round(play.listenedSeconds),
+    skipped,
+  };
+  const send = async () => {
+    try {
+      await client.logListening(report, { keepalive });
+    } catch (err) {
+      console.warn("[Audio] Failed to log listening time:", err);
     }
-  } catch (err) {
-    console.warn("[Audio] Failed to update listening session:", err);
+  };
+  // A closing page can't wait for earlier reports.
+  if (keepalive) {
+    void send();
+    return;
   }
+  reportQueue = reportQueue.then(send);
+}
+
+/** Reports the current play's listening time so far. */
+function updateListeningSession(): void {
+  if (currentPlay) reportPlay(currentPlay);
+}
+
+/** The page is closing: reports what the next periodic update would have. */
+export function reportListeningOnPageHide(): void {
+  if (currentPlay && lastSample) reportPlay(currentPlay, { keepalive: true });
 }
 
 /** Starts the periodic listening update interval. */
@@ -117,64 +157,14 @@ export function stopListeningUpdateInterval(): void {
  * - User skips to next/previous track
  * - Track changes for any other reason
  *
- * Only logs if the user has listened for at least 5 seconds.
- *
  * @param skipped - Whether the song was skipped by the user
  */
-export async function logListeningTimeAndReset(skipped = false): Promise<void> {
-  // Stop the periodic update interval
+export function logListeningTimeAndReset(skipped = false): void {
   stopListeningUpdateInterval();
-
-  const songId = playbackStartSongId;
-  if (!songId) return;
-
-  const totalSeconds = calculateTotalListeningSeconds();
-  const sessionId = currentListeningSessionId;
-
-  // Reset immediately so concurrent track-boundary handlers cannot submit the
-  // same listening session multiple times while this request is in flight.
-  resetListeningTracking();
-
-  // Only log if listened for at least 5 seconds
-  if (totalSeconds >= 5) {
-    try {
-      const client = getClient();
-      if (client) {
-        // Final update with the session ID
-        await client.logListening(
-          songId,
-          Math.round(totalSeconds),
-          sessionId ?? undefined,
-          skipped,
-        );
-      }
-    } catch (err) {
-      console.warn("[Audio] Failed to log listening time:", err);
-    }
-  }
-}
-
-/**
- * Set the playback start time.
- * Exported to allow the main audio hook to manage listening state transitions.
- */
-export function setPlaybackStartTime(time: number | null): void {
-  playbackStartTime = time;
-}
-
-/** Set the song ID being tracked for listening. */
-export function setPlaybackStartSongId(songId: string | null): void {
-  playbackStartSongId = songId;
-}
-
-/** Set the accumulated play time. */
-export function setAccumulatedPlayTime(time: number): void {
-  accumulatedPlayTime = time;
-}
-
-/** Set the current listening session ID. */
-export function setCurrentListeningSessionId(id: number | null): void {
-  currentListeningSessionId = id;
+  const play = currentPlay;
+  currentPlay = null;
+  lastSample = null;
+  if (play) reportPlay(play, { skipped });
 }
 
 /**
@@ -203,7 +193,7 @@ export function checkAndScrobble(
     return;
   }
 
-  const totalListenedSeconds = calculateTotalListeningSeconds();
+  const totalListenedSeconds = currentPlay?.listenedSeconds ?? 0;
   const thresholdSeconds = duration * state.scrobbleThreshold;
 
   if (totalListenedSeconds >= thresholdSeconds) {

@@ -1103,6 +1103,7 @@ export default function HomeSectionPage() {
                   showDuration={songColumnVisibility.duration}
                   showPlayCount={songColumnVisibility.playCount}
                   showPlayStarts={songColumnVisibility.playStarts}
+                  showListeningTime={songColumnVisibility.listeningTime}
                   showLikes={songColumnVisibility.likes}
                   showYear={songColumnVisibility.year}
                   showDateAdded={songColumnVisibility.dateAdded}

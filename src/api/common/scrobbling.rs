@@ -14,8 +14,7 @@ pub async fn insert_submission_scrobble_if_not_recent_duplicate(
     queue_source_type: Option<&str>,
     queue_source_id: Option<&str>,
 ) -> crate::error::Result<bool> {
-    let duplicate_cutoff =
-        (played_at - Duration::seconds(RECENT_SCROBBLE_DEDUP_WINDOW_SECS)).fixed_offset();
+    let window = Duration::seconds(RECENT_SCROBBLE_DEDUP_WINDOW_SECS);
     let played_at_off = played_at.fixed_offset();
     let song_id_owned = song_id.to_string();
 
@@ -27,7 +26,9 @@ pub async fn insert_submission_scrobble_if_not_recent_duplicate(
         .and_where(entity::scrobbles::Column::UserId.eq(user_id))
         .and_where(entity::scrobbles::Column::SongId.eq(song_id_owned.clone()))
         .and_where(entity::scrobbles::Column::Submission.eq(true))
-        .and_where(entity::scrobbles::Column::PlayedAt.gt(duplicate_cutoff))
+        .and_where(entity::scrobbles::Column::PlayedAt.gt((played_at - window).fixed_offset()))
+        // A scrobble can arrive late (offline playback), after newer ones.
+        .and_where(entity::scrobbles::Column::PlayedAt.lt((played_at + window).fixed_offset()))
         .to_owned();
 
     // SELECT that produces the new row only when no duplicate exists.
@@ -177,6 +178,29 @@ mod tests {
         .expect("insert later scrobble");
 
         assert!(inserted);
+
+        assert_eq!(count_scrobbles(&database).await, 2);
+    }
+
+    #[tokio::test]
+    async fn accepts_late_scrobbles_older_than_recorded_ones() {
+        let database = setup_database().await;
+        let online_play = Utc.with_ymd_and_hms(2026, 3, 25, 18, 0, 0).unwrap();
+        let offline_play = online_play - chrono::Duration::hours(3);
+
+        // Sent twice: the first response got lost.
+        for (played_at, expected) in [
+            (online_play, true),
+            (offline_play, true),
+            (offline_play, false),
+        ] {
+            let inserted = insert_submission_scrobble_if_not_recent_duplicate(
+                &database, 1, "song-1", played_at, None, None,
+            )
+            .await
+            .expect("insert scrobble");
+            assert_eq!(inserted, expected);
+        }
 
         assert_eq!(count_scrobbles(&database).await, 2);
     }

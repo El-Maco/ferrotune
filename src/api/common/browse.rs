@@ -155,6 +155,12 @@ pub async fn get_song_logic(
         std::slice::from_mut(&mut song),
     )
     .await?;
+    crate::db::repo::listening::attach_song_listening_time(
+        database,
+        user_id,
+        std::slice::from_mut(&mut song),
+    )
+    .await?;
 
     // Get album info if available
     let album = if let Some(album_id) = &song.album_id {
@@ -424,6 +430,7 @@ pub fn song_to_response_with_stats(
         play_count,
         last_played,
         play_starts: song.play_starts,
+        listening_seconds: song.listening_seconds,
         like_count: song.like_count,
         last_liked: song.last_liked.map(format_datetime_iso_ms),
         replay_gain_track_gain,

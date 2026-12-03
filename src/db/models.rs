@@ -76,6 +76,9 @@ pub struct Song {
     pub starred_at: Option<DateTime<Utc>>,
     /// Play starts count from listening_sessions table (populated via JOIN)
     pub play_starts: Option<i64>,
+    /// Seconds the user spent listening (`repo::listening::listening_seconds_sql`
+    /// or `attach_song_listening_time`)
+    pub listening_seconds: Option<i64>,
     /// The user's like count (an `lk` JOIN or `song_likes::attach_song_likes`)
     pub like_count: Option<i64>,
     /// The user's newest like (same sources as `like_count`)
@@ -118,6 +121,7 @@ pub struct SongWithLibraryStatus {
     pub last_played: Option<DateTime<Utc>>,
     pub starred_at: Option<DateTime<Utc>>,
     pub play_starts: Option<i64>,
+    pub listening_seconds: Option<i64>,
     pub like_count: Option<i64>,
     pub last_liked: Option<DateTime<Utc>>,
 }
@@ -154,6 +158,7 @@ impl SongWithLibraryStatus {
             last_played: self.last_played,
             starred_at: self.starred_at,
             play_starts: self.play_starts,
+            listening_seconds: self.listening_seconds,
             like_count: self.like_count,
             last_liked: self.last_liked,
         }
@@ -196,6 +201,7 @@ pub struct SongWithFolder {
     pub last_played: Option<DateTime<Utc>>,
     pub starred_at: Option<DateTime<Utc>>,
     pub play_starts: Option<i64>,
+    pub listening_seconds: Option<i64>,
     pub like_count: Option<i64>,
     pub last_liked: Option<DateTime<Utc>>,
 }
@@ -232,6 +238,7 @@ impl SongWithFolder {
             last_played: self.last_played,
             starred_at: self.starred_at,
             play_starts: self.play_starts,
+            listening_seconds: self.listening_seconds,
             like_count: self.like_count,
             last_liked: self.last_liked,
         }

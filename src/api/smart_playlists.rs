@@ -888,14 +888,20 @@ fn smart_playlist_order_by(
     format!("{columns}, s.id ASC")
 }
 
+/// Seconds the user spent listening to a song in the smart playlist queries.
+fn smart_playlist_listening_seconds() -> String {
+    crate::db::repo::listening::listening_seconds_sql("s", "ula.user_id")
+}
+
 /// Sort columns for a smart playlist sort field (text fields sort
 /// case-insensitively); `None` means random order.
 fn smart_playlist_sort_columns(
     dialect: SmartPlaylistSqlDialect,
     sort_field: Option<&str>,
-) -> Option<&'static [&'static str]> {
+) -> Option<Vec<String>> {
     use SmartPlaylistSqlDialect::{Postgres, Sqlite};
-    Some(match (dialect, sort_field?) {
+    let columns: &[&str] = match (dialect, sort_field?) {
+        (_, "listeningTime") => return Some(vec![smart_playlist_listening_seconds()]),
         (Sqlite, "title" | "name") => &["s.title COLLATE NOCASE"],
         (Postgres, "title" | "name") => &["LOWER(s.title)", "s.title"],
         (Sqlite, "artist") => &["ar.name COLLATE NOCASE"],
@@ -910,7 +916,8 @@ fn smart_playlist_sort_columns(
         (_, "lastPlayed") => &["pc.last_played"],
         (_, "duration") => &["s.duration"],
         _ => return None,
-    })
+    };
+    Some(columns.iter().map(|column| column.to_string()).collect())
 }
 
 fn smart_playlist_limit_offset_clause(
@@ -1003,9 +1010,11 @@ pub async fn materialize_smart_playlist_songs(
     let limit_offset_clause =
         smart_playlist_limit_offset_clause(dialect, effective_limit, safe_offset);
 
+    let listening_seconds = smart_playlist_listening_seconds();
     let sqlite_query = format!(
         "SELECT s.*, ar.name as artist_name, al.name as album_name,
                 pc.play_count, pc.last_played, COALESCE(ps.play_starts, 0) as play_starts,
+                {listening_seconds} as listening_seconds,
                 lk.like_count, lk.last_liked, st.starred_at
          FROM songs s
          LEFT JOIN artists ar ON s.artist_id = ar.id
@@ -1268,9 +1277,11 @@ async fn seeded_random_songs(
     }
 
     let placeholders = vec!["?"; page.len()].join(", ");
+    let listening_seconds = smart_playlist_listening_seconds();
     let song_query = format!(
         "SELECT s.*, ar.name as artist_name, al.name as album_name,
                 pc.play_count, pc.last_played, COALESCE(ps.play_starts, 0) as play_starts,
+                {listening_seconds} as listening_seconds,
                 lk.like_count, lk.last_liked, st.starred_at
          {SMART_PLAYLIST_SONG_SOURCES}
          WHERE ula.user_id = ? AND s.id IN ({placeholders})"
@@ -1360,9 +1371,11 @@ async fn materialize_smart_playlist_songs_filtered(
     let limit_offset_clause =
         smart_playlist_limit_offset_clause(dialect, effective_limit, safe_offset);
 
+    let listening_seconds = smart_playlist_listening_seconds();
     let query = format!(
         "SELECT s.*, ar.name as artist_name, al.name as album_name,
                 pc.play_count, pc.last_played, COALESCE(ps.play_starts, 0) as play_starts,
+                {listening_seconds} as listening_seconds,
                 lk.like_count, lk.last_liked, st.starred_at
          FROM songs s
          LEFT JOIN artists ar ON s.artist_id = ar.id
@@ -2011,6 +2024,14 @@ mod tests {
         assert_eq!(
             smart_playlist_order_by(SmartPlaylistSqlDialect::Sqlite, Some("likes"), Some("desc")),
             "COALESCE(lk.like_count, 0) DESC, s.id ASC"
+        );
+        assert_eq!(
+            smart_playlist_order_by(
+                SmartPlaylistSqlDialect::Postgres,
+                Some("listeningTime"),
+                Some("desc")
+            ),
+            format!("{} DESC, s.id ASC", smart_playlist_listening_seconds())
         );
         assert_eq!(
             smart_playlist_order_by(SmartPlaylistSqlDialect::Sqlite, None, None),

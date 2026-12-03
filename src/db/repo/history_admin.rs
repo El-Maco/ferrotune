@@ -491,7 +491,12 @@ mod tests {
     async fn combined_listing_pairs_a_session_with_its_scrobble() {
         let database = setup_database().await;
         let session_id = crate::db::repo::listening::create_listening_session(
-            &database, 1, "song-1", 200, false,
+            &database,
+            1,
+            "song-1",
+            200,
+            false,
+            Utc::now(),
         )
         .await
         .unwrap();

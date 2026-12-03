@@ -448,6 +448,7 @@ function ArtistDetailContent() {
                       showDuration={columnVisibility.duration}
                       showPlayCount={columnVisibility.playCount}
                       showPlayStarts={columnVisibility.playStarts}
+                      showListeningTime={columnVisibility.listeningTime}
                       showLikes={columnVisibility.likes}
                       showYear={columnVisibility.year}
                       showDateAdded={columnVisibility.dateAdded}

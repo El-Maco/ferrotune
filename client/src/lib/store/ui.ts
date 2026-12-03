@@ -124,6 +124,7 @@ export type SortField =
   | "addedToPlaylist"
   | "playCount"
   | "playStarts"
+  | "listeningTime"
   | "likes"
   | "lastPlayed"
   | "duration"
@@ -158,6 +159,7 @@ export interface ColumnVisibility {
   duration: boolean;
   playCount: boolean;
   playStarts: boolean;
+  listeningTime: boolean;
   likes: boolean;
   dateAdded: boolean;
   lastPlayed: boolean;
@@ -177,6 +179,7 @@ export const columnVisibilityAtom =
     duration: true,
     playCount: false,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,
@@ -255,6 +258,7 @@ export const playlistColumnVisibilityAtom =
     duration: true,
     playCount: false,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,
@@ -367,6 +371,7 @@ export const homeSongColumnVisibilityAtom =
     duration: true,
     playCount: true,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,
@@ -434,6 +439,7 @@ export const albumDetailColumnVisibilityAtom =
     duration: true,
     playCount: false,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,
@@ -465,6 +471,7 @@ export const artistDetailColumnVisibilityAtom =
     duration: true,
     playCount: false,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,
@@ -496,6 +503,7 @@ export const genreDetailColumnVisibilityAtom =
     duration: true,
     playCount: false,
     playStarts: false,
+    listeningTime: false,
     likes: false,
     dateAdded: false,
     lastPlayed: false,

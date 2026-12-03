@@ -81,9 +81,11 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.ferrotune.core.media.cast.CastMediaItem
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
@@ -113,6 +115,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "PlaybackService"
+        private const val SCROBBLE_PATH = "/api/scrobbles"
         private const val PROGRESS_UPDATE_INTERVAL_MS = 1000L
         private const val ACTION_TOGGLE_STAR = "com.ferrotune.TOGGLE_STAR"
         // Keep a wider native window loaded so external controllers like Wear OS
@@ -307,12 +310,12 @@ class PlaybackService : MediaSessionService() {
         val sourceId: String?,
     )
     private var pendingScrobble: PendingScrobble? = null
+    // Elapsed-realtime clock of the last listen time accrual; 0 while not playing.
     private var lastProgressTimestamp: Long = 0
     // Listening sessions belong to native playback. Android may suspend the
     // WebView while this service continues through the queue.
     private val listeningLifecycle = NativeListeningSessionLifecycle()
-    // Accessed only from the single-threaded backgroundExecutor.
-    private val listeningSessionIds = mutableMapOf<Long, Long>()
+    private val playReports by lazy { PlayReportOutbox.get(this) }
     // Offset (ms) applied when seeking in transcoded streams via seek-by-reload.
     // The server starts the stream at this offset, so ExoPlayer position is relative.
     // Added to player.currentPosition for correct absolute position reporting.
@@ -503,14 +506,9 @@ class PlaybackService : MediaSessionService() {
                 updateLastKnownGoodPosition()
                 emitProgressEvent()
                 // Track accumulated listen time for scrobbling and history.
-                val now = System.currentTimeMillis()
-                if (lastProgressTimestamp > 0) {
-                    val elapsedMs = (now - lastProgressTimestamp).coerceAtLeast(0)
-                    accumulatedListenMs += elapsedMs
-                    listeningLifecycle.addProgress(elapsedMs)
-                }
-                lastProgressTimestamp = now
+                accrueListenTime(stillPlaying = true)
                 checkScrobble()
+                listeningLifecycle.checkpoint()?.let { storeListeningUpdate(it, send = false) }
                 handler.postDelayed(this, PROGRESS_UPDATE_INTERVAL_MS)
             }
         }
@@ -1040,7 +1038,12 @@ class PlaybackService : MediaSessionService() {
         }
         replayGainProcessor.setClippingCallback(null)
         apiExecutor.shutdownNow()
-        backgroundExecutor.shutdownNow()
+        // Report the track playing right now and let queued reports finish;
+        // whatever doesn't go through is sent on the next start.
+        accrueListenTime(stillPlaying = false)
+        listeningLifecycle.finish()?.let(::reportListening)
+        flushPendingScrobble()
+        backgroundExecutor.shutdown()
         mediaSession.release()
         player.release()
         // Release the stream cache so its file locks are freed.
@@ -1307,6 +1310,10 @@ class PlaybackService : MediaSessionService() {
                 "positionMs" to getAbsolutePlaybackPositionMs(),
             ),
         )
+        // While the account that listened is still configured.
+        accrueListenTime(stillPlaying = false)
+        listeningLifecycle.finish()?.let(::reportListening)
+        flushPendingScrobble()
         markPlaybackPauseIntent(reason)
         explicitQueuePlayPending = false
         nextQueueLoadGeneration(reason)
@@ -1437,6 +1444,8 @@ class PlaybackService : MediaSessionService() {
             connectSessionSSE()
         }
         updateSessionSseDemand("session initialized")
+        // Plays from before (offline, or the app died) go out now.
+        backgroundExecutor.execute { sendPlayReports(config) }
     }
 
     /**
@@ -1614,6 +1623,7 @@ class PlaybackService : MediaSessionService() {
                     }
                     "next" -> {
                         clearAudioOutputLossPause("SSE next command")
+                        listeningLifecycle.markSkipped()
                         autonomousSkipNext()
                     }
                     "previous" -> {
@@ -2575,6 +2585,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
 
+        listeningLifecycle.markSkipped()
         seekTimeOffsetMs = 0
         val prevIndex = serverQueueIndex - 1
         if (prevIndex < 0) {
@@ -3160,50 +3171,75 @@ class PlaybackService : MediaSessionService() {
 
     // === Scrobbling ===
 
+    /**
+     * Adds the time played since the last accrual to the current track. Called
+     * on every progress tick and whenever playback stops or changes track, so
+     * the part of a second since the last tick isn't lost.
+     */
+    private fun accrueListenTime(stillPlaying: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastProgressTimestamp > 0) {
+            val elapsedMs = now - lastProgressTimestamp
+            accumulatedListenMs += elapsedMs
+            listeningLifecycle.addProgress(elapsedMs)
+        }
+        lastProgressTimestamp = if (stillPlaying) now else 0
+    }
+
+    private fun startProgressUpdates() {
+        accrueListenTime(stillPlaying = player.isPlaying)
+        handler.removeCallbacks(progressRunnable)
+        handler.post(progressRunnable)
+    }
+
     private fun resetScrobbleState() {
+        accrueListenTime(stillPlaying = player.isPlaying)
         accumulatedListenMs = 0
         hasScrobbled = false
-        lastProgressTimestamp = 0
         lastKnownGoodPositionMs = 0
     }
 
-    private fun enqueueNativeListeningUpdate(update: NativeListeningUpdate) {
-        val sessionConfig = apiClient.getSessionConfigSnapshot() ?: return
+    /**
+     * Stores a listening update on the device and, with [send], reports it.
+     * Without it nothing touches the network (checkpoints during a track).
+     */
+    private fun storeListeningUpdate(update: NativeListeningUpdate, send: Boolean) {
+        val config = apiClient.getSessionConfigSnapshot() ?: return
         backgroundExecutor.execute {
-            try {
-                val response = apiClient.logListening(
-                    songId = update.songId,
-                    durationSeconds = update.durationSeconds,
-                    sessionId = listeningSessionIds[update.generation],
-                    skipped = update.skipped,
-                    config = sessionConfig,
-                )
-                if (update.finalize) {
-                    listeningSessionIds.remove(update.generation)
-                } else {
-                    listeningSessionIds[update.generation] = response.sessionId
-                }
-            } catch (e: Exception) {
-                Log.w(
-                    TAG,
-                    "Failed to ${if (update.finalize) "finalize" else "update"} listening session for ${update.songId}",
-                    e,
-                )
-                NativeAudioLogger.warn(
-                    TAG,
-                    "listening_session_sync_failed",
-                    "Failed to sync native listening session",
-                    mapOf(
-                        "songId" to update.songId,
-                        "durationSeconds" to update.durationSeconds,
-                        "finalize" to update.finalize,
-                    ),
-                    e,
-                )
-                if (update.finalize) {
-                    listeningSessionIds.remove(update.generation)
-                }
-            }
+            playReports.add(listeningReport(playReportAccount(config), update))
+            if (send) sendPlayReports(config)
+        }
+    }
+
+    private fun reportListening(update: NativeListeningUpdate) = storeListeningUpdate(update, send = true)
+
+    /**
+     * Sends everything waiting in the outbox; runs on [backgroundExecutor].
+     * What can't be sent goes out with the next report or app start.
+     */
+    private fun sendPlayReports(config: SessionConfig) {
+        try {
+            playReports.flush(
+                account = playReportAccount(config),
+                send = { apiClient.postPlayReport(it.path, it.body, config) },
+                onSent = { report ->
+                    if (report.path == SCROBBLE_PATH) {
+                        // Notify UI so it can update play counts
+                        _events.tryEmit(
+                            PlaybackEvent.Scrobbled(trackId = JSONObject(report.body).getString("id")),
+                        )
+                    }
+                },
+            )
+        } catch (e: IOException) {
+            Log.w(TAG, "Play reports stay queued", e)
+            NativeAudioLogger.warn(
+                TAG,
+                "play_reports_queued",
+                "Play reports could not be sent and stay queued",
+                mapOf("pending" to playReports.pending(playReportAccount(config)).size),
+                e,
+            )
         }
     }
 
@@ -3217,6 +3253,8 @@ class PlaybackService : MediaSessionService() {
         if (accumulatedListenMs.toFloat() / durationMs >= threshold) {
             hasScrobbled = true
             Log.d(TAG, "Scrobbling track: ${track.title} (${accumulatedListenMs}ms / ${durationMs}ms)")
+            // A track played again before any pause: its first play still waits.
+            flushPendingScrobble()
             pendingScrobble = PendingScrobble(
                 songId = track.id,
                 timestampMs = System.currentTimeMillis(),
@@ -3230,19 +3268,24 @@ class PlaybackService : MediaSessionService() {
     private fun flushPendingScrobble() {
         val scrobble = pendingScrobble ?: return
         pendingScrobble = null
+        val config = apiClient.getSessionConfigSnapshot() ?: return
+        val body = JSONObject()
+            .put("id", scrobble.songId)
+            .put("time", scrobble.timestampMs)
+            .put("submission", true)
+            // JSONObject drops keys with null values.
+            .put("queueSourceType", scrobble.sourceType)
+            .put("queueSourceId", scrobble.sourceId)
         backgroundExecutor.execute {
-            try {
-                apiClient.scrobble(
-                    scrobble.songId,
-                    scrobble.timestampMs,
-                    queueSourceType = scrobble.sourceType,
-                    queueSourceId = scrobble.sourceId,
-                )
-                // Notify UI so it can update play counts
-                _events.tryEmit(PlaybackEvent.Scrobbled(trackId = scrobble.songId))
-            } catch (e: Exception) {
-                Log.e(TAG, "Scrobble failed for ${scrobble.songId}", e)
-            }
+            playReports.add(
+                PlayReport(
+                    account = playReportAccount(config),
+                    path = SCROBBLE_PATH,
+                    key = "scrobble:${scrobble.songId}:${scrobble.timestampMs}",
+                    body = body.toString(),
+                ),
+            )
+            sendPlayReports(config)
         }
     }
 
@@ -3885,6 +3928,7 @@ class PlaybackService : MediaSessionService() {
         val nextIndex = (serverQueueIndex + 1).takeIf { serverTotalCount <= 0 || it < serverTotalCount }
         claimNativeSessionOwnership("explicit nextTrack", 0, nextIndex)
         clearAudioOutputLossPause("explicit nextTrack()")
+        listeningLifecycle.markSkipped()
         autonomousSkipNext()
     }
 
@@ -4700,7 +4744,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun setCurrentTrack(track: TrackInfo?) {
         if (currentTrack?.id != track?.id) {
-            listeningLifecycle.changeTrack(track?.id)?.let(::enqueueNativeListeningUpdate)
+            accrueListenTime(stillPlaying = player.isPlaying)
+            listeningLifecycle.changeTrack(track?.id)?.let(::reportListening)
             flushPendingScrobble()
         }
         currentTrack = track
@@ -5097,6 +5142,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class PlayerListener : Player.Listener {
+        // Also covers holds that change neither play intent nor state: a call or
+        // another app's sound suppresses playback and later lets it continue.
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) startProgressUpdates() else accrueListenTime(stillPlaying = false)
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             Log.d(TAG, "onPlaybackStateChanged: $playbackState")
             logPlaybackDiagnostic(
@@ -5135,8 +5186,7 @@ class PlaybackService : MediaSessionService() {
 
             // Start/stop progress updates and inactivity timeout
             if (playbackState == Player.STATE_READY && player.playWhenReady) {
-                lastProgressTimestamp = System.currentTimeMillis()
-                handler.post(progressRunnable)
+                startProgressUpdates()
                 handler.removeCallbacks(inactivityTimeoutRunnable)
                 ensureStallWatchdogScheduled()
                 // Send heartbeat when playback becomes ready (e.g., after buffering)
@@ -5144,9 +5194,7 @@ class PlaybackService : MediaSessionService() {
                     sendPlaybackStateHeartbeat(true)
                 }
             } else {
-                if (!player.isPlaying) {
-                    lastProgressTimestamp = 0
-                }
+                accrueListenTime(stillPlaying = player.isPlaying)
                 handler.removeCallbacks(progressRunnable)
             }
 
@@ -5317,15 +5365,15 @@ class PlaybackService : MediaSessionService() {
 
             if (playWhenReady && player.playbackState == Player.STATE_READY) {
                 refreshAudioOutputRouteSnapshot("playWhenReady=true")
-                lastProgressTimestamp = System.currentTimeMillis()
-                handler.post(progressRunnable)
+                startProgressUpdates()
                 handler.removeCallbacks(inactivityTimeoutRunnable)
                 if (isActive) {
                     // Send immediate heartbeat so followers see is_playing=true
                     sendPlaybackStateHeartbeat(true)
                 }
             } else {
-                listeningLifecycle.snapshot()?.let(::enqueueNativeListeningUpdate)
+                accrueListenTime(stillPlaying = false)
+                listeningLifecycle.snapshot()?.let(::reportListening)
                 flushPendingScrobble()
                 markPlaybackPauseIntent(
                     "playWhenReady=false reason=$reasonName"
@@ -5333,7 +5381,6 @@ class PlaybackService : MediaSessionService() {
                 clearPendingNetworkRetry(
                     "playWhenReady=false reason=$reasonName"
                 )
-                lastProgressTimestamp = 0
                 handler.removeCallbacks(progressRunnable)
                 handler.postDelayed(inactivityTimeoutRunnable, INACTIVITY_TIMEOUT_MS)
                 if (isActive) {
@@ -5400,7 +5447,14 @@ class PlaybackService : MediaSessionService() {
             } else {
                 queueIndex = queueOffset + exoIndex
             }
-            setCurrentTrack(queue.getOrNull(exoIndex))
+            val nextTrack = queue.getOrNull(exoIndex)
+            if (nextTrack != null && nextTrack.id == currentTrack?.id) {
+                // Repeat one, or the same song queued twice in a row.
+                accrueListenTime(stillPlaying = player.isPlaying)
+                listeningLifecycle.repeatTrack()?.let(::reportListening)
+                flushPendingScrobble()
+            }
+            setCurrentTrack(nextTrack)
             applyTrackReplayGain(currentTrack)
             resetScrobbleState()
             invalidateSessionExport()

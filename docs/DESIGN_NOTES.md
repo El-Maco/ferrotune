@@ -31,3 +31,5 @@ Non-obvious behaviour that has caused bugs before. Read the relevant section bef
 ## Play history
 
 Play history lives in two mirrored tables. `scrobbles` drives the user-visible play count (per-song `SUM(play_count)` over `submission` rows). `listening_sessions` drives listening statistics, including sub-threshold sessions that never became scrobbles. Imports such as the Google Play Music import fill both, with `match_dictionary` resolving track names to songs. To correct a misattributed match, reassign the affected rows in both tables.
+
+Listening time is what the playback position and the clock both advanced (web `trackListening()`), never wall-clock time between play and pause: a sleeping computer or a hung stream once logged hours on a three-minute song. Play counts imported without timestamps have no sessions, so they add nothing to a song's listening time.

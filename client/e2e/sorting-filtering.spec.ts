@@ -207,6 +207,53 @@ test.describe("Sorting and Filtering", () => {
     await expect(mediaCards.first()).toBeVisible({ timeout: 3000 });
   });
 
+  test("library songs sort by listening time", async ({
+    authenticatedPage: page,
+    server,
+  }) => {
+    const headers = {
+      Authorization: `Basic ${Buffer.from(`${server.username}:${server.password}`).toString("base64")}`,
+    };
+    const search = await page.request.get(
+      `${server.url}/api/search?query=Third%20Song&songCount=1`,
+      { headers },
+    );
+    const body = (await search.json()) as {
+      searchResult: { song: Array<{ id: string }> };
+    };
+    const listened = await page.request.post(`${server.url}/api/listening`, {
+      headers,
+      data: {
+        songId: body.searchResult.song[0].id,
+        startedAt: Date.now() - 60_000,
+        durationSeconds: 10,
+      },
+    });
+    expect(listened.ok()).toBeTruthy();
+
+    await page.goto("/library/songs");
+    await waitForPageReady(page);
+    await page.getByRole("button", { name: /list view/i }).click();
+
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await page.getByRole("menuitem", { name: /listening time/i }).click();
+    // Choosing the active field again flips it to most listened first.
+    const mostListenedFirst = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.searchParams.get("songSort") === "listeningTime" &&
+        url.searchParams.get("songSortDir") === "desc"
+      );
+    });
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await page.getByRole("menuitem", { name: /listening time/i }).click();
+    await mostListenedFirst;
+
+    await expect(
+      page.locator('[data-testid="song-row"]').first(),
+    ).toContainText("Third Song");
+  });
+
   test("favorites defaults to newest favorited sorting", async ({
     authenticatedPage: page,
   }) => {

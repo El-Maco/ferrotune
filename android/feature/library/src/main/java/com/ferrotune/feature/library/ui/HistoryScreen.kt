@@ -225,6 +225,7 @@ private fun FerrotunePlayHistoryEntry.toSong() = SongResponse(
     playCount = playCount,
     lastPlayed = lastPlayed ?: playedAt,
     playStarts = playStarts,
+    listeningSeconds = listeningSeconds,
 )
 
 /** Web "Recently Played" page: purple history header, actions, and the list. */

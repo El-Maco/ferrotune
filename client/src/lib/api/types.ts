@@ -198,6 +198,7 @@ export type ServerStats = _StatsResponse;
 // Listening stats
 export type { ListeningStats } from "./generated";
 export type { ListeningStatsResponse } from "./generated";
+export type { LogListeningResponse } from "./generated";
 
 // User preferences
 export type { PreferencesResponse } from "./generated";

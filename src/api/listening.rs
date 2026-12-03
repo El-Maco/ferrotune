@@ -32,7 +32,11 @@ pub struct LogListeningRequest {
     pub song_id: String,
     /// Duration listened in seconds (may be less than song duration if skipped)
     pub duration_seconds: i64,
-    /// Optional session ID to update an existing session instead of creating a new one
+    /// When the play began (Unix milliseconds). It identifies the play: later
+    /// reports with the same song and start update its session, so clients can
+    /// repeat a report (lost response, offline retry) without counting twice.
+    pub started_at: Option<i64>,
+    /// Session to update, for clients that don't send `started_at`
     pub session_id: Option<i64>,
     /// Whether the song was skipped (user manually advanced to next track)
     #[serde(default)]
@@ -112,7 +116,7 @@ fn period_bounds(year: i32, month: Option<i32>) -> (DateTime<Utc>, DateTime<Utc>
 ///
 /// POST /api/listening
 ///
-/// If session_id is provided, updates an existing session.
+/// Updates the play's session when `started_at` or `session_id` identifies one.
 /// Otherwise, creates a new session and returns its ID.
 pub async fn log_listening(
     user: FerrotuneAuthenticatedUser,
@@ -128,8 +132,27 @@ pub async fn log_listening(
         return Err(Error::NotFound("Song not found".to_string()).into());
     }
 
-    // If session_id is provided, update the existing session
-    if let Some(session_id) = request.session_id {
+    let started_at = request
+        .started_at
+        .map(|ms| {
+            DateTime::from_timestamp_millis(ms)
+                .ok_or_else(|| Error::InvalidRequest("startedAt is out of range".to_string()))
+        })
+        .transpose()?;
+    let session_id = match started_at {
+        Some(started_at) => {
+            listening_repo::find_listening_session(
+                database,
+                user.user_id,
+                &request.song_id,
+                started_at,
+            )
+            .await?
+        }
+        None => request.session_id,
+    };
+
+    if let Some(session_id) = session_id {
         let update_res = listening_repo::update_listening_session(
             database,
             session_id,
@@ -169,6 +192,7 @@ pub async fn log_listening(
         &request.song_id,
         request.duration_seconds,
         request.skipped,
+        started_at.unwrap_or_else(Utc::now),
     )
     .await
     {

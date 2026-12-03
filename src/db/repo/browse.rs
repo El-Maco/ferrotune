@@ -173,6 +173,7 @@ pub(crate) fn song_select(database: &Database) -> sea_orm::Select<entity::songs:
         .column_as(nullable_timestamptz_expr(database), "last_played")
         .column_as(nullable_timestamptz_expr(database), "starred_at")
         .column_as(nullable_bigint_expr(database), "play_starts")
+        .column_as(nullable_bigint_expr(database), "listening_seconds")
         .column_as(nullable_bigint_expr(database), "like_count")
         .column_as(nullable_timestamptz_expr(database), "last_liked")
 }
@@ -501,6 +502,7 @@ pub async fn get_songs_by_album_for_user(
         crate::db::repo::listening::fetch_song_play_starts_rows(database, None, &song_ids).await?;
     apply_song_play_stats(&mut songs, stats, play_starts);
     crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut songs).await?;
+    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut songs).await?;
 
     Ok(songs)
 }
@@ -576,6 +578,7 @@ pub enum CollectionSongSort {
     Format,
     PlayCount,
     PlayStarts,
+    ListeningTime,
     Likes,
     LastPlayed,
 }
@@ -702,6 +705,13 @@ fn order_collection_songs(
             )),
             order.clone(),
         ),
+        CollectionSongSort::ListeningTime => query.order_by(
+            Expr::cust(crate::db::repo::listening::listening_seconds_sql(
+                "songs",
+                &user_id.to_string(),
+            )),
+            order.clone(),
+        ),
         CollectionSongSort::Likes => query.order_by(
             Expr::cust(format!(
                 "(SELECT COUNT(*) FROM song_likes sl \
@@ -774,6 +784,7 @@ async fn page_collection_songs(
             .await?;
     apply_song_play_stats(&mut songs, stats, play_starts);
     crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut songs).await?;
+    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut songs).await?;
     Ok(CollectionSongPage { songs, total })
 }
 
@@ -891,6 +902,7 @@ pub async fn get_songs_by_ids_for_user(
         .all(database.conn())
         .await?;
     crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut songs).await?;
+    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut songs).await?;
 
     // Preserve the input ordering.
     let song_map: std::collections::HashMap<String, Song> =
@@ -931,6 +943,12 @@ pub async fn get_songs_by_ids_with_library_status(
             .await?;
     apply_song_library_status_play_stats(&mut songs, stats, play_starts);
     crate::db::repo::song_likes::attach_library_song_likes(database, user_id, &mut songs).await?;
+    let listening_seconds =
+        crate::db::repo::listening::song_listening_seconds_map(database, user_id, &song_ids)
+            .await?;
+    for song in &mut songs {
+        song.listening_seconds = listening_seconds.get(&song.id).copied();
+    }
 
     // Preserve the input ordering.
     let song_map: std::collections::HashMap<String, SongWithLibraryStatus> =

@@ -1,5 +1,7 @@
 //! Listening-session queries for the Ferrotune admin API basic flows.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::ExprTrait;
@@ -9,6 +11,7 @@ use sea_orm::{
 };
 
 use crate::db::entity;
+use crate::db::models::Song;
 use crate::db::Database;
 use crate::error::{Error, Result};
 
@@ -66,6 +69,64 @@ fn scrobbles_for_period(
     query
 }
 
+/// SQL for the seconds a user spent listening to a song: `song` is the alias of
+/// the `songs` row, `user` an expression for the user id.
+///
+/// One session counts for at most twice the song's length. Clients used to keep
+/// counting while a tab slept or a stream hung, and a few such sessions (hours
+/// on a three-minute song) would otherwise outrank everything.
+pub fn listening_seconds_sql(song: &str, user: &str) -> String {
+    format!(
+        "CAST((SELECT COALESCE(SUM(CASE WHEN {song}.duration > 0 \
+         AND ls.duration_seconds > 2 * {song}.duration \
+         THEN 2 * {song}.duration ELSE ls.duration_seconds END), 0) \
+         FROM listening_sessions ls \
+         WHERE ls.song_id = {song}.id AND ls.user_id = {user}) AS BIGINT)"
+    )
+}
+
+/// Listening seconds per song, for the songs `user_id` has listened to.
+pub async fn song_listening_seconds_map(
+    database: &Database,
+    user_id: i64,
+    song_ids: &[String],
+) -> Result<HashMap<String, i64>> {
+    if song_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let rows = entity::songs::Entity::find()
+        .select_only()
+        .column(entity::songs::Column::Id)
+        .column_as(
+            Expr::cust(listening_seconds_sql("songs", &user_id.to_string())),
+            "listening_seconds",
+        )
+        .filter(entity::songs::Column::Id.is_in(song_ids.iter().cloned()))
+        .into_tuple::<(String, i64)>()
+        .all(database.conn())
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .filter(|(_, seconds)| *seconds > 0)
+        .collect())
+}
+
+/// Fills `listening_seconds` on `songs` for `user_id`.
+pub async fn attach_song_listening_time(
+    database: &Database,
+    user_id: i64,
+    songs: &mut [Song],
+) -> Result<()> {
+    let song_ids = songs.iter().map(|song| song.id.clone()).collect::<Vec<_>>();
+    let seconds = song_listening_seconds_map(database, user_id, &song_ids).await?;
+    for song in songs {
+        song.listening_seconds = seconds.get(&song.id).copied();
+    }
+    Ok(())
+}
+
 pub async fn song_exists(database: &Database, song_id: &str) -> Result<bool> {
     Ok(entity::songs::Entity::find_by_id(song_id.to_string())
         .select_only()
@@ -104,12 +165,31 @@ pub async fn update_listening_session(
     Ok(result.rows_affected > 0)
 }
 
+/// The session `user_id` logged for a play of `song_id` that began at `started_at`.
+pub async fn find_listening_session(
+    database: &Database,
+    user_id: i64,
+    song_id: &str,
+    started_at: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    Ok(entity::listening_sessions::Entity::find()
+        .select_only()
+        .column(entity::listening_sessions::Column::Id)
+        .filter(entity::listening_sessions::Column::UserId.eq(user_id))
+        .filter(entity::listening_sessions::Column::SongId.eq(song_id))
+        .filter(entity::listening_sessions::Column::ListenedAt.eq(started_at.fixed_offset()))
+        .into_tuple::<i64>()
+        .one(database.conn())
+        .await?)
+}
+
 pub async fn create_listening_session(
     database: &Database,
     user_id: i64,
     song_id: &str,
     duration_seconds: i64,
     skipped: bool,
+    listened_at: DateTime<Utc>,
 ) -> Result<i64> {
     let duration_seconds = duration_seconds_to_i32(duration_seconds)?;
 
@@ -118,7 +198,7 @@ pub async fn create_listening_session(
         song_id: Set(song_id.to_string()),
         duration_seconds: Set(duration_seconds),
         skipped: Set(skipped),
-        listened_at: Set(Utc::now().fixed_offset()),
+        listened_at: Set(listened_at.fixed_offset()),
         ..Default::default()
     }
     .insert(database.conn())
@@ -251,4 +331,121 @@ pub async fn create_playback_start(
     .await?;
 
     Ok(inserted.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::repo::browse::{page_artist_songs_for_user, CollectionSongSort};
+    use chrono::TimeZone;
+
+    async fn setup_database() -> Database {
+        let database = Database::new_sqlite_in_memory()
+            .await
+            .expect("create sqlite memory db");
+        for user_id in [1, 2] {
+            entity::users::ActiveModel {
+                id: Set(user_id),
+                username: Set(format!("listener-{user_id}")),
+                password_hash: Set("x".to_string()),
+                is_admin: Set(false),
+                ..Default::default()
+            }
+            .insert(database.conn())
+            .await
+            .expect("insert user");
+        }
+        let folder = entity::music_folders::ActiveModel {
+            name: Set("Music".to_string()),
+            path: Set("/music".to_string()),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(database.conn())
+        .await
+        .expect("insert folder");
+        entity::user_library_access::ActiveModel {
+            user_id: Set(1),
+            music_folder_id: Set(folder.id),
+            ..Default::default()
+        }
+        .insert(database.conn())
+        .await
+        .expect("grant access");
+        entity::artists::ActiveModel {
+            id: Set("artist-1".to_string()),
+            name: Set("Test Artist".to_string()),
+            ..Default::default()
+        }
+        .insert(database.conn())
+        .await
+        .expect("insert artist");
+        for song_id in ["looped", "played", "unheard"] {
+            entity::songs::ActiveModel {
+                id: Set(song_id.to_string()),
+                title: Set(song_id.to_string()),
+                artist_id: Set("artist-1".to_string()),
+                music_folder_id: Set(Some(folder.id)),
+                duration: Set(200),
+                file_path: Set(format!("{song_id}.mp3")),
+                file_size: Set(0),
+                file_format: Set("mp3".to_string()),
+                ..Default::default()
+            }
+            .insert(database.conn())
+            .await
+            .expect("insert song");
+        }
+        database
+    }
+
+    #[tokio::test]
+    async fn songs_sort_by_listening_time_with_runaway_sessions_capped() {
+        let database = setup_database().await;
+        let start = Utc.with_ymd_and_hms(2026, 5, 1, 12, 0, 0).unwrap();
+        // A session that kept counting for hours is worth two full plays.
+        create_listening_session(&database, 1, "looped", 50_000, false, start)
+            .await
+            .unwrap();
+        for play in 0..3 {
+            create_listening_session(
+                &database,
+                1,
+                "played",
+                180,
+                false,
+                start + chrono::Duration::minutes(10 * play),
+            )
+            .await
+            .unwrap();
+        }
+        // Another user's listening doesn't count.
+        create_listening_session(&database, 2, "unheard", 200, false, start)
+            .await
+            .unwrap();
+
+        let page = page_artist_songs_for_user(
+            &database,
+            "artist-1",
+            1,
+            None,
+            CollectionSongSort::ListeningTime,
+            true,
+            0,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            page.songs
+                .iter()
+                .map(|song| (song.id.as_str(), song.listening_seconds))
+                .collect::<Vec<_>>(),
+            [
+                ("played", Some(540)),
+                ("looped", Some(400)),
+                ("unheard", None)
+            ]
+        );
+    }
 }

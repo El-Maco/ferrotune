@@ -267,6 +267,7 @@ pub(crate) fn collection_song_sort(
         "format" => Ok(CollectionSongSort::Format),
         "playCount" => Ok(CollectionSongSort::PlayCount),
         "playStarts" => Ok(CollectionSongSort::PlayStarts),
+        "listeningTime" => Ok(CollectionSongSort::ListeningTime),
         "likes" => Ok(CollectionSongSort::Likes),
         "lastPlayed" => Ok(CollectionSongSort::LastPlayed),
         value => Err(crate::error::Error::InvalidRequest(format!(

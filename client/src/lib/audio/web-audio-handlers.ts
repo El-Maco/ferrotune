@@ -8,17 +8,11 @@
 
 import {
   checkAndScrobble,
-  updateListeningSession,
+  startListening,
   startListeningUpdateInterval,
-  stopListeningUpdateInterval,
+  trackListening,
+  pauseListening,
   logListeningTimeAndReset,
-  playbackStartTime,
-  playbackStartSongId,
-  accumulatedPlayTime,
-  setPlaybackStartTime,
-  setPlaybackStartSongId,
-  setAccumulatedPlayTime,
-  setCurrentListeningSessionId,
 } from "@/lib/audio/listening";
 import {
   startClippingDetection,
@@ -52,6 +46,7 @@ import {
   isIntentionalStop,
   setIsGaplessHandoff,
   setGaplessHandoffExpectedTrackId,
+  currentLoadedTrackId,
   setCurrentLoadedTrackId,
 } from "@/lib/audio/engine-state";
 import type { EngineStateSnapshot, EngineSetters } from "./engine-types";
@@ -79,6 +74,10 @@ export function createWebAudioHandlers({
     return e.target === audioElements[activeIndex];
   };
 
+  /** Position in the song (not the stream) of the event's element. */
+  const positionOf = (e: Event) =>
+    (e.target as HTMLAudioElement).currentTime + getCurrentStreamTimeOffset();
+
   const handlePlay = (e: Event) => {
     if (!isFromActive(e)) return;
     console.debug("[Audio] play event fired on active element", activeIndex);
@@ -93,18 +92,11 @@ export function createWebAudioHandlers({
       );
     }
 
-    // Start tracking listening time
-    const currentSongId = stateRef.current.currentSong?.id;
-    if (currentSongId) {
-      // If this is a new song, reset tracking
-      if (currentSongId !== playbackStartSongId) {
-        setPlaybackStartSongId(currentSongId);
-        setAccumulatedPlayTime(0);
-        setCurrentListeningSessionId(null);
-      }
-      // Record when playback started
-      setPlaybackStartTime(Date.now());
-      // Start periodic updates
+    // Track listening time for the track this element holds: after a gapless
+    // handoff `currentSong` can still be the previous one.
+    const songId = currentLoadedTrackId ?? stateRef.current.currentSong?.id;
+    if (songId) {
+      startListening(songId, positionOf(e));
       startListeningUpdateInterval();
     }
   };
@@ -112,6 +104,7 @@ export function createWebAudioHandlers({
   const handlePause = (e: Event) => {
     if (!isFromActive(e)) return;
     console.debug("[Audio] pause event fired on active element", activeIndex);
+    pauseListening(positionOf(e));
     // Don't overwrite "ended" state - that's intentional when queue finishes
     if (isEndingQueue) {
       setIsEndingQueue(false);
@@ -121,19 +114,6 @@ export function createWebAudioHandlers({
 
     // Stop clipping detection while paused
     stopClippingDetection();
-
-    // Stop periodic updates
-    stopListeningUpdateInterval();
-
-    // Accumulate listening time when paused and update the session
-    if (playbackStartTime !== null) {
-      setAccumulatedPlayTime(
-        accumulatedPlayTime + (Date.now() - playbackStartTime) / 1000,
-      );
-      setPlaybackStartTime(null);
-      // Update the session with current accumulated time
-      updateListeningSession();
-    }
   };
 
   const handleEnded = (e: Event) => {
@@ -212,6 +192,7 @@ export function createWebAudioHandlers({
     // Add the stream time offset to get the real position in the song
     const realTime = activeAudio.currentTime + getCurrentStreamTimeOffset();
     settersRef.current.setCurrentTime(realTime);
+    trackListening(realTime);
 
     // Also update buffered during timeupdate as a fallback
     if (activeAudio.buffered.length > 0) {

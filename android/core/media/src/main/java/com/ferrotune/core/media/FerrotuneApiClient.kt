@@ -110,10 +110,6 @@ data class QueueSuccessResponse(
     val totalCount: Int? = null,
 )
 
-data class LogListeningResponse(
-    val sessionId: Long,
-)
-
 /**
  * HTTP client for communicating with the Ferrotune server API.
  * Uses OkHttp (already available via ExoPlayer/Media3 dependency).
@@ -477,85 +473,14 @@ class FerrotuneApiClient {
         }
     }
 
-    /**
-     * POST /api/scrobbles
-     */
-    fun scrobble(
-        songId: String,
-        timeMs: Long? = null,
-        submission: Boolean = true,
-        queueSourceType: String? = null,
-        queueSourceId: String? = null,
-    ) {
-        val json = JSONObject().apply {
-            put("id", songId)
-            if (timeMs != null) put("time", timeMs)
-            put("submission", submission)
-            if (queueSourceType != null) put("queueSourceType", queueSourceType)
-            if (queueSourceId != null) put("queueSourceId", queueSourceId)
-        }
-        val url = buildApiUrl("/api/scrobbles")
+    /** Posts a [PlayReport] body and returns the HTTP status. */
+    fun postPlayReport(path: String, body: String, config: SessionConfig): Int {
         val request = Request.Builder()
-            .url(url)
-            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .also { addAuthHeaders(it) }
-            .build()
-        // Scrobble returns 204 No Content
-        try {
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Scrobble failed: ${response.code} for song $songId")
-                    NativeAudioLogger.warn(
-                        TAG,
-                        "scrobble_failed",
-                        "Scrobble failed",
-                        mapOf("songId" to songId, "httpStatus" to response.code),
-                    )
-                }
-            }
-        } catch (e: IOException) {
-            Log.w(TAG, "Scrobble network error for song $songId", e)
-            NativeAudioLogger.warn(
-                TAG,
-                "scrobble_network_error",
-                "Scrobble network error",
-                mapOf("songId" to songId),
-                e,
-            )
-        }
-    }
-
-    /**
-     * POST /api/listening
-     *
-     * Creates a listening session on the first call and updates the same row
-     * when [sessionId] is supplied on subsequent calls.
-     */
-    fun logListening(
-        songId: String,
-        durationSeconds: Long,
-        sessionId: Long? = null,
-        skipped: Boolean = false,
-        config: SessionConfig = getConfig(),
-    ): LogListeningResponse {
-        val json = JSONObject().apply {
-            put("songId", songId)
-            put("durationSeconds", durationSeconds)
-            if (sessionId != null) put("sessionId", sessionId)
-            put("skipped", skipped)
-        }
-        val url = buildApiUrl("/api/listening", config = config)
-        val request = Request.Builder()
-            .url(url)
-            .post(json.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .url(buildApiUrl(path, config = config))
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .also { addAuthHeaders(it, config) }
             .build()
-
-        return executeRequest(request) { body ->
-            LogListeningResponse(
-                sessionId = JSONObject(body).getLong("sessionId"),
-            )
-        }
+        return httpClient.newCall(request).execute().use { it.code }
     }
 
     /**

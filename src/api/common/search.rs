@@ -284,6 +284,11 @@ async fn search_songs_unified(
     } else {
         "COALESCE(ps.play_starts, 0) AS play_starts, "
     });
+    sql.push_str(&crate::db::repo::listening::listening_seconds_sql(
+        "s",
+        "ula.user_id",
+    ));
+    sql.push_str(" AS listening_seconds, ");
     sql.push_str(if pg {
         "lk.like_count::BIGINT AS like_count, lk.last_liked AS last_liked, "
     } else {
@@ -612,6 +617,7 @@ pub fn get_song_order_clause_for_search(
         Some("playStarts") => {
             format!("COALESCE(play_starts, 0) {dir}, s.title COLLATE NOCASE {dir}")
         }
+        Some("listeningTime") => format!("listening_seconds {dir}, s.title COLLATE NOCASE {dir}"),
         Some("likes") => format!(
             "COALESCE(like_count, 0) {dir}, last_liked {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"
         ),
@@ -1865,6 +1871,8 @@ async fn fuzzy_supplement_songs(
     let mut candidates =
         query_all_for_backend::<crate::db::models::Song>(database, &sql, binds).await?;
     crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut candidates).await?;
+    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut candidates)
+        .await?;
 
     merge_results(existing, candidates, query, limit, |s| &s.title, |s| &s.id)
 }

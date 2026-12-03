@@ -27,6 +27,7 @@ class SongDetailsTest {
         created = "2024-03-05T10:00:00Z",
         type = "music",
         playCount = 1,
+        listeningSeconds = 4_210,
         userRating = 4,
         computedReplayGainTrackGain = -6.5,
     )
@@ -43,6 +44,7 @@ class SongDetailsTest {
         assertEquals("March 5, 2024", rows["Added"])
         assertEquals("★★★★☆", rows["Rating"])
         assertEquals("1 play", rows["Play Count"])
+        assertEquals("1 hr 10 min", rows["Listening Time"])
         assertEquals("-6.50 dB", rows["Computed Gain"])
         assertEquals("/music/Artist/Album/03.flac", rows["File Path"])
         assertNull(rows["Genre"])

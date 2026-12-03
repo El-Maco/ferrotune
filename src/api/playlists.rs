@@ -1429,6 +1429,9 @@ pub async fn get_playlist_songs(
         "dateAdded" | "created" => PlaylistEntrySort::Created,
         "addedToPlaylist" => PlaylistEntrySort::AddedToPlaylist,
         "duration" => PlaylistEntrySort::Duration,
+        "listeningTime" => PlaylistEntrySort::ListeningTime {
+            user_id: user.user_id,
+        },
         "likes" => PlaylistEntrySort::Likes {
             user_id: user.user_id,
         },

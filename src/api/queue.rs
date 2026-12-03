@@ -645,6 +645,7 @@ fn song_from_queue_entry(entry: &QueueEntryWithSong) -> Song {
         computed_replaygain_track_gain: entry.computed_replaygain_track_gain,
         computed_replaygain_track_peak: entry.computed_replaygain_track_peak,
         play_starts: None,
+        listening_seconds: None,
         like_count: None,
         last_liked: None,
     }

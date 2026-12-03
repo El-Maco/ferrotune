@@ -47,7 +47,12 @@ import {
   invalidatePlaylistQueries,
   invalidateRecycleBinQueries,
 } from "@/lib/api/cache-invalidation";
-import { formatDuration, formatDate, formatFileSize } from "@/lib/utils/format";
+import {
+  formatDuration,
+  formatDurationLong,
+  formatDate,
+  formatFileSize,
+} from "@/lib/utils/format";
 import { toast } from "sonner";
 import { TagsEditor } from "./tags-editor";
 import { CoverImage } from "./cover-image";
@@ -396,6 +401,13 @@ function SongDetails({
               icon={Play}
               label="Play Count"
               value={`${fullSong.playCount} ${fullSong.playCount === 1 ? "play" : "plays"}`}
+            />
+          )}
+          {(fullSong.listeningSeconds ?? 0) > 0 && (
+            <DetailRow
+              icon={Clock}
+              label="Listening Time"
+              value={formatDurationLong(fullSong.listeningSeconds ?? 0)}
             />
           )}
           {fullSong.lastPlayed && (

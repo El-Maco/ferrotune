@@ -849,6 +849,10 @@ pub enum PlaylistEntrySort {
     Created,
     AddedToPlaylist,
     Duration,
+    /// By the time the viewer spent listening.
+    ListeningTime {
+        user_id: i64,
+    },
     /// By the viewer's like count.
     Likes {
         user_id: i64,
@@ -1045,6 +1049,13 @@ fn order_playlist_entry_query(
         PlaylistEntrySort::Duration => {
             query.order_by(Expr::col((entity::songs::Entity, Song::Duration)), order)
         }
+        PlaylistEntrySort::ListeningTime { user_id } => query.order_by(
+            Expr::cust(crate::db::repo::listening::listening_seconds_sql(
+                "songs",
+                &user_id.to_string(),
+            )),
+            order,
+        ),
         PlaylistEntrySort::Likes { user_id } => query.order_by(
             Expr::cust(format!(
                 "(SELECT COUNT(*) FROM song_likes sl \

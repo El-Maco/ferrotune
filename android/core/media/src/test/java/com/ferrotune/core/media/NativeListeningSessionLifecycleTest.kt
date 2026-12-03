@@ -1,51 +1,89 @@
 package com.ferrotune.core.media
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeListeningSessionLifecycleTest {
-    @Test
-    fun playbackIsReportedOnceWhenTheTrackChanges() {
-        val lifecycle = NativeListeningSessionLifecycle()
+    private var nowMs = 1_000_000L
+    private val lifecycle = NativeListeningSessionLifecycle(now = { nowMs })
 
-        assertNull(lifecycle.changeTrack("song-a"))
-        // No periodic updates: each would wake the radio on its own.
-        lifecycle.addProgress(185_000)
-        lifecycle.addProgress(1_000)
-
-        val final = lifecycle.changeTrack("song-b")
-        assertEquals("song-a", final?.songId)
-        assertEquals(186L, final?.durationSeconds)
-        assertTrue(final?.finalize ?: false)
+    private fun listen(ms: Long) {
+        nowMs += ms
+        lifecycle.addProgress(ms)
     }
 
     @Test
-    fun pauseSnapshotsAndResumeKeepsTheSameGeneration() {
-        val lifecycle = NativeListeningSessionLifecycle()
+    fun playbackIsReportedOnceWhenTheTrackChanges() {
+        assertNull(lifecycle.changeTrack("song-a"))
+        // Loaded but not playing yet: the play starts with its first second.
+        nowMs += 60_000
+        listen(185_000)
+        listen(1_000)
+
+        assertEquals(
+            NativeListeningUpdate("song-a", startedAtMs = 1_060_000, durationSeconds = 186, skipped = false),
+            lifecycle.changeTrack("song-b"),
+        )
+    }
+
+    @Test
+    fun pauseSnapshotsAndResumeKeepTheSamePlay() {
         lifecycle.changeTrack("song-a")
-        lifecycle.addProgress(12_400)
+        listen(12_400)
 
         val paused = lifecycle.snapshot()
         assertEquals(12L, paused?.durationSeconds)
-        assertFalse(paused?.finalize ?: true)
         assertNull(lifecycle.snapshot())
 
-        lifecycle.addProgress(7_600)
+        nowMs += 600_000
+        listen(7_600)
         val final = lifecycle.finish()
-        assertEquals(paused?.generation, final?.generation)
+        assertEquals(paused?.startedAtMs, final?.startedAtMs)
         assertEquals(20L, final?.durationSeconds)
-        assertTrue(final?.finalize ?: false)
+    }
+
+    @Test
+    fun repeatingASongStartsANewPlay() {
+        lifecycle.changeTrack("song-a")
+        listen(200_000)
+        val first = lifecycle.repeatTrack()
+        listen(30_000)
+        val second = lifecycle.finish()
+
+        assertEquals(200L, first?.durationSeconds)
+        assertEquals("song-a", second?.songId)
+        assertEquals(30L, second?.durationSeconds)
+        assertNotEquals(first?.startedAtMs, second?.startedAtMs)
+    }
+
+    @Test
+    fun onlyTheSkippedPlayIsMarked() {
+        lifecycle.changeTrack("song-a")
+        listen(20_000)
+        lifecycle.markSkipped()
+        assertEquals(true, lifecycle.changeTrack("song-b")?.skipped)
+        listen(20_000)
+        assertEquals(false, lifecycle.changeTrack("song-c")?.skipped)
+    }
+
+    @Test
+    fun checkpointsComeEveryThirtySecondsAndDoNotReplaceReports() {
+        lifecycle.changeTrack("song-a")
+        listen(29_000)
+        assertNull(lifecycle.checkpoint())
+        listen(1_000)
+        assertEquals(30L, lifecycle.checkpoint()?.durationSeconds)
+        assertNull(lifecycle.checkpoint())
+        assertEquals(30L, lifecycle.snapshot()?.durationSeconds)
     }
 
     @Test
     fun shortPlaybackDoesNotCreateAListeningSession() {
-        val lifecycle = NativeListeningSessionLifecycle()
         lifecycle.changeTrack("song-a")
-        lifecycle.addProgress(4_999)
+        listen(4_999)
 
-        assertNull(lifecycle.finish(skipped = true))
+        assertNull(lifecycle.finish())
     }
 }

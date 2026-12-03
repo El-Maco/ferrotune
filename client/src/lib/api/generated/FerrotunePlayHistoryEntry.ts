@@ -18,6 +18,11 @@ coverArtHeight: number | null, size: number, contentType: string, suffix: string
  */
 fullPath: string | null, starred: string | null, userRating: number | null, created: string, type: string, playCount: number | null, lastPlayed: string | null, playStarts: number | null, 
 /**
+ * Seconds the user has spent listening to the song. Absent when nothing
+ * was recorded, or where the listing doesn't load it.
+ */
+listeningSeconds: number | null, 
+/**
  * How many times the user liked the song (repeatable likes on top of
  * favorites); absent when never liked.
  */

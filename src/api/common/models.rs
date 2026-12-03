@@ -120,6 +120,11 @@ pub struct SongResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(type = "number | null")]
     pub play_starts: Option<i64>,
+    /// Seconds the user has spent listening to the song. Absent when nothing
+    /// was recorded, or where the listing doesn't load it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null")]
+    pub listening_seconds: Option<i64>,
     /// How many times the user liked the song (repeatable likes on top of
     /// favorites); absent when never liked.
     #[serde(skip_serializing_if = "Option::is_none")]

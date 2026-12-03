@@ -33,6 +33,7 @@ import com.ferrotune.core.designsystem.components.MediaActionSeparator
 import com.ferrotune.core.designsystem.components.MediaActionSheet
 import com.ferrotune.core.designsystem.components.ShimmerBox
 import com.ferrotune.core.designsystem.components.formatClockDuration
+import com.ferrotune.core.designsystem.components.formatListeningTime
 import com.ferrotune.core.network.FerrotuneApiProvider
 import com.ferrotune.core.network.apiCall
 import com.ferrotune.core.network.generated.SongResponse
@@ -99,6 +100,7 @@ fun songDetailRows(song: SongResponse, locale: Locale = Locale.getDefault()): Li
     formatDetailDate(song.starred, locale)?.let { add(SongDetailRow("Favorited", it)) }
     song.userRating?.takeIf { it > 0 }?.let { add(SongDetailRow("Rating", "★".repeat(it) + "☆".repeat(5 - it))) }
     song.playCount?.let { add(SongDetailRow("Play Count", if (it == 1L) "1 play" else "$it plays")) }
+    song.listeningSeconds?.takeIf { it > 0 }?.let { add(SongDetailRow("Listening Time", formatListeningTime(it))) }
     formatDetailDate(song.lastPlayed, locale)?.let { add(SongDetailRow("Last Played", it)) }
     song.originalReplayGainTrackGain?.let { add(SongDetailRow("Original Gain", formatGain(it))) }
     song.originalReplayGainTrackPeak?.let { add(SongDetailRow("Original Peak", "%.6f".format(Locale.ROOT, it))) }

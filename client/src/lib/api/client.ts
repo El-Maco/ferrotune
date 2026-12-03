@@ -27,6 +27,7 @@ import type {
   UpdatePreferencesRequest,
   ServerStats,
   ListeningStatsResponse,
+  LogListeningResponse,
   StartQueueResponse,
   GetQueueResponse,
   LibrariesResponse,
@@ -1597,19 +1598,19 @@ export class FerrotuneClient {
 
   // Listening statistics (Admin API)
   async logListening(
-    songId: string,
-    durationSeconds: number,
-    sessionId?: number,
-    skipped?: boolean,
-  ): Promise<{ success: boolean; sessionId: number }> {
+    report: {
+      songId: string;
+      /** When the play began (Unix ms); repeated reports update its session. */
+      startedAt: number;
+      durationSeconds: number;
+      skipped: boolean;
+    },
+    options: { keepalive?: boolean } = {},
+  ): Promise<LogListeningResponse> {
     return this.request("/api/listening", {
       method: "POST",
-      body: JSON.stringify({
-        songId,
-        durationSeconds,
-        sessionId,
-        skipped,
-      }),
+      body: JSON.stringify(report),
+      keepalive: options.keepalive,
     });
   }
 

@@ -152,6 +152,7 @@ interface SongRowProps {
   showDuration?: boolean;
   showPlayCount?: boolean;
   showPlayStarts?: boolean;
+  showListeningTime?: boolean;
   showLikes?: boolean;
   showYear?: boolean;
   showDateAdded?: boolean;
@@ -212,6 +213,7 @@ export function SongRow({
   showDuration = true,
   showPlayCount = false,
   showPlayStarts = false,
+  showListeningTime = false,
   showLikes = false,
   showYear = false,
   showDateAdded = false,
@@ -526,6 +528,13 @@ export function SongRow({
               )}
               {showPlayStarts && (
                 <span className="w-12 text-right">{song.playStarts ?? 0}</span>
+              )}
+              {showListeningTime && (
+                <span className="w-16 text-right">
+                  {song.listeningSeconds
+                    ? formatDuration(song.listeningSeconds)
+                    : "—"}
+                </span>
               )}
               {showLikes && <SongLikeCount song={song} />}
               {showLastPlayed && (

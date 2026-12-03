@@ -13,7 +13,10 @@ import {
   initNativeAudioEngine,
   cleanupNativeAudioEngine,
 } from "@/lib/audio/native-engine";
-import { stopListeningUpdateInterval } from "@/lib/audio/listening";
+import {
+  reportListeningOnPageHide,
+  stopListeningUpdateInterval,
+} from "@/lib/audio/listening";
 import {
   audioElements,
   initializeWebAudio,
@@ -119,8 +122,11 @@ export function useAudioInit({
       }
     }
 
+    window.addEventListener("pagehide", reportListeningOnPageHide);
+
     // Cleanup
     return () => {
+      window.removeEventListener("pagehide", reportListeningOnPageHide);
       clearStallTimer();
       for (const element of [audioElements[0], audioElements[1]]) {
         if (!element) continue;

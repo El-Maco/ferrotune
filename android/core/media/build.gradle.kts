@@ -53,6 +53,8 @@ dependencies {
     ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)
+    // org.json is part of Android; unit tests only get its stubs.
+    testImplementation(libs.json)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(project(":core:testing"))
 }
