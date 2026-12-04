@@ -13,7 +13,7 @@
 #     -e FERROTUNE_HOST=0.0.0.0 \
 #     ferrotune
 
-FROM gcr.io/distroless/static@sha256:448810357cc8e67b7208988abdba0f5ec3d3aebee0a5b13eb624979792cffc0f
+FROM gcr.io/distroless/static@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 
 # Copy the compiled binary
 COPY target/x86_64-unknown-linux-musl/release/ferrotune /usr/local/bin/ferrotune
