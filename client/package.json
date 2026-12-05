@@ -65,7 +65,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@rolldown/plugin-babel": "0.3.2",
     "@tailwindcss/postcss": "4.3.5",
     "@tauri-apps/cli": "2.12.4",
