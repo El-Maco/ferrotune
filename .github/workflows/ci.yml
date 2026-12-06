@@ -483,7 +483,16 @@ jobs:
 
   publish-app-release:
     name: Publish app prerelease
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # `!cancelled()` and explicit results: the implicit success() check also
+    # fails on skipped ancestors, and tauri-android-changes (pull requests
+    # only, needed by android-app) is always skipped on main.
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.prepare-app-release.result == 'success' &&
+      needs.android-app.result == 'success' &&
+      needs.android-native-release.result == 'success' &&
+      needs.desktop-app.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
