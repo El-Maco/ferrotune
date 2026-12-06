@@ -203,6 +203,47 @@ class PlaylistsViewModelTest {
     }
 
     @Test
+    fun `filter finds playlists and folders inside folders below the open one`() {
+        val viewModel = viewModel(
+            FakeBrowseApi(
+                folders = listOf(
+                    folder("games", name = "Games"),
+                    folder("old", name = "Old nintendo", parentId = "games"),
+                    folder("other", name = "Other"),
+                ),
+                playlists = listOf(
+                    playlist("root", "Nintendo hits"),
+                    playlist("nested", "nintendo", folderId = "games"),
+                    playlist("deep", "Nintendo 64", folderId = "old"),
+                    playlist("skip", "Sega", folderId = "games"),
+                    playlist("elsewhere", "Nintendo DS", folderId = "other"),
+                ),
+            ),
+        )
+
+        viewModel.setFilter("nint")
+        assertEquals(
+            listOf("folder-old", "playlist-nested", "playlist-deep", "playlist-elsewhere", "playlist-root"),
+            viewModel.uiState.value.browserItems().map { it.key },
+        )
+
+        // Inside a folder the filter searches that folder's subtree only.
+        viewModel.openFolder("games")
+        viewModel.setFilter("nint")
+        assertEquals(
+            listOf("folder-old", "playlist-nested", "playlist-deep"),
+            viewModel.uiState.value.browserItems().map { it.key },
+        )
+
+        // Without a filter only the open folder's own contents show.
+        viewModel.setFilter("")
+        assertEquals(
+            listOf("folder-old", "playlist-nested", "playlist-skip"),
+            viewModel.uiState.value.browserItems().map { it.key },
+        )
+    }
+
+    @Test
     fun `play all queues every playlist in the open folder as sources`() {
         val starter = FakePlaybackStarter()
         val viewModel = viewModel(

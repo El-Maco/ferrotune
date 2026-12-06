@@ -71,14 +71,38 @@ sealed interface PlaylistBrowserItem {
 /**
  * The open folder's contents as the web shows them: subfolders first, then
  * playlists and smart playlists together, filtered by name and sorted by the
- * toolbar sort. The whole folder tree is already loaded, so this is local.
+ * toolbar sort. A filter searches every folder below the open one, so a
+ * playlist inside a folder is found from the top level. The whole folder tree
+ * is already loaded, so this is local.
  */
 fun PlaylistsUiState.browserItems(): List<PlaylistBrowserItem> {
     val query = filter.trim()
-    fun matches(name: String) = query.isEmpty() || name.contains(query, ignoreCase = true)
+    fun matches(name: String) = name.contains(query, ignoreCase = true)
 
-    val folders = tree.foldersIn(currentFolderId)
-        .filter { matches(it.folder.name) }
+    // The folders whose contents are listed: the open one, or with a filter
+    // the open one and every folder below it.
+    val folderNodes = tree.foldersIn(currentFolderId)
+    val searched: List<PlaylistFolderNode> = if (query.isEmpty()) {
+        folderNodes
+    } else {
+        buildList {
+            fun addAll(nodes: List<PlaylistFolderNode>) {
+                nodes.forEach { node ->
+                    add(node)
+                    addAll(node.children)
+                }
+            }
+            addAll(folderNodes)
+        }
+    }
+    val listedFolderIds: Set<String?> = if (query.isEmpty()) {
+        setOf(currentFolderId)
+    } else {
+        searched.mapTo(mutableSetOf<String?>()) { it.folder.id } + currentFolderId
+    }
+
+    val folders = searched
+        .filter { query.isEmpty() || matches(it.folder.name) }
         .map { node ->
             PlaylistBrowserItem.Folder(
                 node = node,
@@ -86,8 +110,10 @@ fun PlaylistsUiState.browserItems(): List<PlaylistBrowserItem> {
             )
         }
     val playlists: List<PlaylistBrowserItem> =
-        tree.playlistsIn(currentFolderId).filter { matches(it.name) }.map { PlaylistBrowserItem.Playlist(it) } +
-            smartPlaylists.filter { it.folderId == currentFolderId && matches(it.name) }
+        (tree.playlistsIn(currentFolderId) + if (query.isEmpty()) emptyList() else searched.flatMap { it.playlists })
+            .filter { query.isEmpty() || matches(it.name) }
+            .map { PlaylistBrowserItem.Playlist(it) } +
+            smartPlaylists.filter { it.folderId in listedFolderIds && (query.isEmpty() || matches(it.name)) }
                 .map { PlaylistBrowserItem.Smart(it) }
 
     val comparator: Comparator<PlaylistBrowserItem> = when (sort) {
