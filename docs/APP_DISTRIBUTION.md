@@ -43,17 +43,16 @@ The app release jobs:
 
 1. Wait for backend CI, client CI, and the Docker image build to pass.
 2. Derive a monotonic app version from `GITHUB_RUN_NUMBER`.
-3. Build the Android APK inside `nix develop .#android`.
+3. Build the native Android APK inside `nix develop .#android`.
 4. Sign and verify the Android APK with `apksigner`.
 5. Build unsigned Tauri desktop bundles on Linux, Windows, and macOS.
 6. Create a prerelease tagged as `app-main-<versionCode>-<shortSha>`.
 7. Keep only the latest app prereleases to avoid release clutter.
 
-The Android assets are named like:
+The Android asset is named like:
 
 ```text
-ferrotune-native-main-<versionCode>-<shortSha>.apk             # native app, org.fruitiex.ferrotune
-ferrotune-android-universal-main-<versionCode>-<shortSha>.apk  # legacy Tauri app, com.ferrotune.music
+ferrotune-native-main-<versionCode>-<shortSha>.apk  # native app, org.fruitiex.ferrotune
 ```
 
 Desktop artifacts are intentionally unsigned and not notarized in this first distribution path. Expect normal operating-system warnings on Windows and macOS.
@@ -69,7 +68,7 @@ https://github.com/FruitieX/ferrotune
 Use these settings:
 
 - Enable prereleases.
-- Use an APK asset filter matching `ferrotune-native-main-.*\.apk` (the native app; use `ferrotune-android-universal-main-.*\.apk` for the legacy Tauri app).
+- Use an APK asset filter matching `ferrotune-native-main-.*\.apk`. CI no longer builds the legacy Tauri Android APK (`com.ferrotune.music`); build it locally with `moon run client:tauri-android-build*` if needed.
 - Enable background update checks and notifications.
 
 Release tags look like `app-main-<versionCode>-<shortSha>`, which Obtainium cannot compare with the installed `versionName`, so it treats any new tag as an update. Silent background installs need Android 12+ and an app that Obtainium installed itself.
