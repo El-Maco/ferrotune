@@ -1292,7 +1292,8 @@ pub struct GetPlaylistSongsParams {
     /// Number of entries to return (for pagination)
     #[serde(default)]
     pub count: Option<u32>,
-    /// Sort field: name, artist, album, year, dateAdded, playCount, duration, custom
+    /// Sort field: custom, name, artist, album, year, dateAdded, addedToPlaylist, duration,
+    /// listeningTime, likes, playCount, playStarts, lastPlayed
     #[serde(default)]
     pub sort: Option<String>,
     /// Sort direction: asc or desc
@@ -1435,12 +1436,15 @@ pub async fn get_playlist_songs(
         "likes" => PlaylistEntrySort::Likes {
             user_id: user.user_id,
         },
-        "playCount" | "playStarts" | "lastPlayed" => {
-            return Err(Error::InvalidRequest(
-                "playlist sorting by listening statistics is not supported".to_string(),
-            )
-            .into())
-        }
+        "playCount" => PlaylistEntrySort::PlayCount {
+            user_id: user.user_id,
+        },
+        "playStarts" => PlaylistEntrySort::PlayStarts {
+            user_id: user.user_id,
+        },
+        "lastPlayed" => PlaylistEntrySort::LastPlayed {
+            user_id: user.user_id,
+        },
         value => {
             return Err(
                 Error::InvalidRequest(format!("unsupported playlist sort field: {value}")).into(),

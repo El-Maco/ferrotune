@@ -857,6 +857,18 @@ pub enum PlaylistEntrySort {
     Likes {
         user_id: i64,
     },
+    /// By the viewer's submitted play count.
+    PlayCount {
+        user_id: i64,
+    },
+    /// By how often the viewer started the song on purpose.
+    PlayStarts {
+        user_id: i64,
+    },
+    /// By when the viewer last played the song; never-played songs go last.
+    LastPlayed {
+        user_id: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1063,6 +1075,32 @@ fn order_playlist_entry_query(
             )),
             order,
         ),
+        PlaylistEntrySort::PlayCount { user_id } => query.order_by(
+            Expr::cust(format!(
+                "(SELECT COALESCE(SUM(sc.play_count), 0) FROM scrobbles sc \
+                 WHERE sc.song_id = songs.id AND sc.user_id = {user_id} \
+                 AND sc.submission = TRUE)"
+            )),
+            order,
+        ),
+        PlaylistEntrySort::PlayStarts { user_id } => query.order_by(
+            Expr::cust(format!(
+                "(SELECT COUNT(*) FROM playback_starts ps \
+                 WHERE ps.song_id = songs.id AND ps.user_id = {user_id} \
+                 AND ps.explicit_start = TRUE)"
+            )),
+            order,
+        ),
+        PlaylistEntrySort::LastPlayed { user_id } => {
+            let last_played = format!(
+                "(SELECT MAX(sc.played_at) FROM scrobbles sc \
+                 WHERE sc.song_id = songs.id AND sc.user_id = {user_id} \
+                 AND sc.submission = TRUE)"
+            );
+            query
+                .order_by(Expr::cust(format!("{last_played} IS NULL")), Order::Asc)
+                .order_by(Expr::cust(last_played), order)
+        }
     };
 
     query.order_by(Entry::Position, tie_order)

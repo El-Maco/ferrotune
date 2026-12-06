@@ -140,6 +140,7 @@ internal val playlistSortOptions = listOf(
     SortOption("dateAdded", "Date added"),
     SortOption("duration", "Duration"),
     SortOption("listeningTime", "Listening time"),
+    SortOption("playCount", "Play count"),
     SortOption("likes", "Likes"),
 )
 
