@@ -229,7 +229,7 @@ fun SmartPlaylistDetailScreen(
             )
             SongColumnsMenuRow(songColumns)
             SortSheetSection(
-                options = playlistSortOptions,
+                options = smartPlaylistSortOptions,
                 selectedKey = state.sort,
                 ascending = state.sortDir == "asc",
                 onSelect = viewModel::selectSort,

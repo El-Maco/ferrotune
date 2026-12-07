@@ -321,7 +321,7 @@ private data class FavoritesSortMenuState(
 )
 
 private fun FavoritesUiState.sortMenuState(): FavoritesSortMenuState = when (tab) {
-    FavoritesTab.SONGS -> FavoritesSortMenuState(SONG_SORT_OPTIONS, songSort.apiValue, songSortDir.isAscending())
+    FavoritesTab.SONGS -> FavoritesSortMenuState(FAVORITE_SONG_SORT_OPTIONS, songSort.apiValue, songSortDir.isAscending())
     FavoritesTab.ALBUMS -> FavoritesSortMenuState(ALBUM_SORT_OPTIONS, albumSort.apiValue, albumSortDir.isAscending())
     FavoritesTab.ARTISTS -> FavoritesSortMenuState(ARTIST_SORT_OPTIONS, artistSort.apiValue, artistSortDir.isAscending())
 }

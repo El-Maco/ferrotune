@@ -25,7 +25,6 @@ use crate::db::models::{
 };
 use crate::db::queries;
 use crate::db::repo;
-use crate::db::repo::listening::RecentStat;
 use crate::error::{Error, FerrotuneApiError, FerrotuneApiResult};
 use axum::{
     extract::{Path, Query, State},
@@ -963,27 +962,42 @@ async fn broadcast_position_updated(state: &AppState, session_id: &str, client_i
 
 /// POST /api/queue/start - Start a new queue from a source
 ///
-/// Orders playlist songs by a recent statistic like the playlist page does:
-/// by the value, ties in playlist order, the whole order reversed for `desc`.
-async fn order_by_recent_stat<T>(
+/// A playlist's songs (`(position, entry_id, song)` in playlist order) in the
+/// order and with the text filter of the playlist page, which the page query
+/// decides: queues started from a sorted or filtered playlist view match it.
+async fn playlist_view_order(
     database: &crate::db::Database,
+    playlist_id: &str,
     user_id: i64,
-    items: Vec<T>,
-    song_id: impl Fn(&T) -> &str,
-    stat: RecentStat,
+    songs_with_positions: Vec<(i64, String, crate::db::models::Song)>,
+    sort_field: Option<&str>,
     sort_dir: Option<&str>,
-) -> crate::error::Result<Vec<T>> {
-    let ids: Vec<String> = items.iter().map(|item| song_id(item).to_string()).collect();
-    let values = repo::listening::recent_stats_map(database, user_id, &ids, stat).await?;
-    let mut keyed: Vec<(i64, T)> = items
-        .into_iter()
-        .map(|item| (values.get(song_id(&item)).copied().unwrap_or(0), item))
-        .collect();
-    keyed.sort_by_key(|(value, _)| *value);
-    if sort_dir == Some("desc") {
-        keyed.reverse();
-    }
-    Ok(keyed.into_iter().map(|(_, item)| item).collect())
+    text_filter: Option<&str>,
+) -> FerrotuneApiResult<Vec<(String, crate::db::models::Song)>> {
+    use crate::db::repo::playlists::{PlaylistEntryPageOptions, PlaylistEntryTypeFilter};
+
+    let options = PlaylistEntryPageOptions {
+        offset: 0,
+        limit: i64::MAX as u64,
+        sort: crate::api::playlists::playlist_entry_sort(sort_field, user_id)?,
+        descending: sort_dir == Some("desc"),
+        search_tokens: text_filter
+            .map(crate::api::common::search::parse_search_tokens)
+            .unwrap_or_default(),
+        entry_type: PlaylistEntryTypeFilter::Song,
+    };
+    let page =
+        crate::db::repo::playlists::page_playlist_entries(database, playlist_id, &options).await?;
+    let mut by_position: std::collections::HashMap<i64, (String, crate::db::models::Song)> =
+        songs_with_positions
+            .into_iter()
+            .map(|(position, entry_id, song)| (position, (entry_id, song)))
+            .collect();
+    Ok(page
+        .entries
+        .iter()
+        .filter_map(|entry| by_position.remove(&entry.position))
+        .collect())
 }
 
 /// Materializes a queue from the specified source (album, artist, playlist, etc.),
@@ -1073,12 +1087,8 @@ pub async fn start_queue(
             position_to_index_map = Some(mapping);
         }
 
-        // Extract songs and entry_ids as paired tuples, then apply filtering and sorting
-        let mut paired: Vec<(String, crate::db::models::Song)> = songs_with_positions
-            .into_iter()
-            .map(|(_, entry_id, song)| (entry_id, song))
-            .collect();
-
+        // A sorted or filtered view takes its order from the playlist page's
+        // query, so the queue matches the list the user saw
         let sort_field = request
             .sort
             .as_ref()
@@ -1089,64 +1099,23 @@ pub async fn start_queue(
             .as_ref()
             .and_then(|s| s.get("direction"))
             .and_then(|v| v.as_str());
-
-        // Apply filtering and sorting while keeping entry_ids paired
-        // We use filter_and_sort_songs on the songs, but need to keep the pairing.
-        // Instead, do the same operations on the paired vec.
-        if let Some(filter) = text_filter {
-            let filter_lower = filter.to_lowercase();
-            paired.retain(|(_, song)| {
-                song.title.to_lowercase().contains(&filter_lower)
-                    || song.artist_name.to_lowercase().contains(&filter_lower)
-                    || song
-                        .album_name
-                        .as_deref()
-                        .is_some_and(|n| n.to_lowercase().contains(&filter_lower))
-                    || song
-                        .genre
-                        .as_deref()
-                        .is_some_and(|g| g.to_lowercase().contains(&filter_lower))
-            });
-        }
-
-        let recent_stat = sort_field.and_then(RecentStat::from_sort_field);
-        if let Some(stat) = recent_stat {
-            paired = order_by_recent_stat(
+        let paired: Vec<(String, crate::db::models::Song)> = if has_custom_sort || has_filter {
+            playlist_view_order(
                 &state.database,
+                playlist_id,
                 user.user_id,
-                paired,
-                |(_, song)| song.id.as_str(),
-                stat,
+                songs_with_positions,
+                sort_field,
                 sort_dir,
+                text_filter,
             )
-            .await?;
-        }
-
-        // Sort the paired vec using the same sort logic
-        // (already in order when sorted by a recent statistic)
-        let (sort_field, sort_dir) = if recent_stat.is_some() {
-            (None, None)
+            .await?
         } else {
-            (sort_field, sort_dir)
+            songs_with_positions
+                .into_iter()
+                .map(|(_, entry_id, song)| (entry_id, song))
+                .collect()
         };
-        let songs_only: Vec<_> = paired.iter().map(|(_, s)| s.clone()).collect();
-        let sorted_songs = sorting::filter_and_sort_songs(songs_only, None, sort_field, sort_dir);
-
-        // Rebuild paired vec in sorted order by matching song positions
-        // Create index mapping: for each song in sorted order, find its original paired index
-        let mut sorted_paired = Vec::with_capacity(sorted_songs.len());
-        let mut used = vec![false; paired.len()];
-        for sorted_song in &sorted_songs {
-            if let Some(idx) = paired
-                .iter()
-                .enumerate()
-                .position(|(i, (_, s))| !used[i] && s.id == sorted_song.id)
-            {
-                used[idx] = true;
-                sorted_paired.push(paired[idx].clone());
-            }
-        }
-        paired = sorted_paired;
 
         // Split into separate vecs
         let (entry_ids, songs): (Vec<String>, Vec<crate::db::models::Song>) =
@@ -2591,12 +2560,15 @@ async fn materialize_favorites_songs(
     sort_dir: Option<&str>,
 ) -> FerrotuneApiResult<Vec<crate::db::models::Song>> {
     let songs = queries::get_starred_songs(database, user_id).await?;
-    Ok(sorting::filter_and_sort_songs(
+    Ok(sorting::filter_and_sort_songs_for_user(
+        database,
+        user_id,
         songs,
         text_filter,
         sort_field,
         sort_dir,
-    ))
+    )
+    .await?)
 }
 
 async fn materialize_history_songs(
@@ -2625,12 +2597,15 @@ async fn materialize_history_songs(
         })
         .collect();
 
-    Ok(sorting::filter_and_sort_songs(
+    Ok(sorting::filter_and_sort_songs_for_user(
+        database,
+        user_id,
         songs,
         text_filter,
         sort_field,
         sort_dir,
-    ))
+    )
+    .await?)
 }
 
 async fn materialize_album_list_queue_songs(
@@ -2903,12 +2878,15 @@ pub(crate) async fn materialize_queue_songs(
             let songs =
                 repo::browse::get_songs_by_album_for_user(database, album_id, user_id).await?;
             // Apply text filtering and sorting if provided
-            Ok(sorting::filter_and_sort_songs(
+            Ok(sorting::filter_and_sort_songs_for_user(
+                database,
+                user_id,
                 songs,
                 text_filter,
                 sort_field.as_deref(),
                 sort_dir.as_deref(),
-            ))
+            )
+            .await?)
         }
         QueueSourceType::Artist => {
             let artist_id =
@@ -2930,26 +2908,27 @@ pub(crate) async fn materialize_queue_songs(
         QueueSourceType::Playlist => {
             let playlist_id = source_id
                 .ok_or_else(|| Error::InvalidRequest("Playlist ID required".to_string()))?;
-            let songs = queries::get_playlist_songs(database, playlist_id, user_id).await?;
-            if let Some(stat) = sort_field.as_deref().and_then(RecentStat::from_sort_field) {
-                let songs = sorting::filter_songs(songs, text_filter);
-                return Ok(order_by_recent_stat(
-                    database,
-                    user_id,
-                    songs,
-                    |song| song.id.as_str(),
-                    stat,
-                    sort_dir.as_deref(),
-                )
-                .await?);
+            let songs_with_positions =
+                queries::get_playlist_songs_with_positions(database, playlist_id, user_id).await?;
+            if sort_field.is_none() && text_filter.is_none() {
+                return Ok(songs_with_positions
+                    .into_iter()
+                    .map(|(_, _, song)| song)
+                    .collect());
             }
-            // Apply text filtering and sorting if provided
-            Ok(sorting::filter_and_sort_songs(
-                songs,
-                text_filter,
+            Ok(playlist_view_order(
+                database,
+                playlist_id,
+                user_id,
+                songs_with_positions,
                 sort_field.as_deref(),
                 sort_dir.as_deref(),
-            ))
+                text_filter,
+            )
+            .await?
+            .into_iter()
+            .map(|(_, song)| song)
+            .collect())
         }
         QueueSourceType::SmartPlaylist => {
             let playlist_id = source_id
@@ -3015,12 +2994,15 @@ pub(crate) async fn materialize_queue_songs(
                 .ok_or_else(|| Error::InvalidRequest("Directory ID required".to_string()))?;
             let songs = queries::get_songs_by_directory(database, dir_id, user_id).await?;
             // Apply text filtering and sorting if provided
-            Ok(sorting::filter_and_sort_songs(
+            Ok(sorting::filter_and_sort_songs_for_user(
+                database,
+                user_id,
                 songs,
                 text_filter,
                 sort_field.as_deref(),
                 sort_dir.as_deref(),
-            ))
+            )
+            .await?)
         }
         QueueSourceType::DirectoryFlat => {
             // Non-recursive directory - only files in the current folder, not subfolders
@@ -3028,12 +3010,15 @@ pub(crate) async fn materialize_queue_songs(
                 .ok_or_else(|| Error::InvalidRequest("Directory ID required".to_string()))?;
             let songs = queries::get_songs_by_directory_flat(database, dir_id, user_id).await?;
             // Apply text filtering and sorting if provided
-            Ok(sorting::filter_and_sort_songs(
+            Ok(sorting::filter_and_sort_songs_for_user(
+                database,
+                user_id,
                 songs,
                 text_filter,
                 sort_field.as_deref(),
                 sort_dir.as_deref(),
-            ))
+            )
+            .await?)
         }
         QueueSourceType::History => {
             materialize_history_songs(

@@ -115,7 +115,7 @@ class AlbumDetailViewModelTest {
     fun `unsupported stored sort field falls back to custom order`() {
         val api = preferencesApi().apply {
             preferenceValues[ViewSortKey.ALBUM_DETAIL.preferenceKey] = JsonPrimitive(
-                """{"field":"playCount","direction":"sideways"}""",
+                """{"field":"addedToPlaylist","direction":"sideways"}""",
             )
         }
 

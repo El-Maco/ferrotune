@@ -853,6 +853,19 @@ pub enum PlaylistEntrySort {
     ListeningTime {
         user_id: i64,
     },
+    Genre,
+    BitRate,
+    Format,
+    /// Disc, then track number.
+    TrackNumber,
+    /// When the viewer favorited the song; non-favorites last.
+    Starred {
+        user_id: i64,
+    },
+    /// The viewer's rating; unrated songs last.
+    Rating {
+        user_id: i64,
+    },
     /// By the viewer's plays or listening time within the last
     /// [`crate::db::repo::listening::RECENT_STATS_DAYS`] days.
     Recent {
@@ -1074,6 +1087,38 @@ fn order_playlist_entry_query(
             )),
             order,
         ),
+        PlaylistEntrySort::Genre => query
+            .order_by(Expr::cust("songs.genre IS NULL"), Order::Asc)
+            .order_by(
+                case_insensitive_entry_order(
+                    database,
+                    Expr::col((entity::songs::Entity, Song::Genre)),
+                ),
+                order,
+            ),
+        PlaylistEntrySort::TrackNumber => query
+            .order_by(Expr::cust("COALESCE(songs.disc_number, 0)"), order.clone())
+            .order_by(Expr::cust("COALESCE(songs.track_number, 0)"), order.clone()),
+        PlaylistEntrySort::BitRate => query
+            .order_by(Expr::cust("songs.bitrate IS NULL"), Order::Asc)
+            .order_by(Expr::col((entity::songs::Entity, Song::Bitrate)), order),
+        PlaylistEntrySort::Format => query.order_by(
+            case_insensitive_entry_order(
+                database,
+                Expr::col((entity::songs::Entity, Song::FileFormat)),
+            ),
+            order,
+        ),
+        PlaylistEntrySort::Starred { user_id } | PlaylistEntrySort::Rating { user_id } => {
+            let value = if matches!(options.sort, PlaylistEntrySort::Starred { .. }) {
+                crate::db::ordering::song_starred_at_sql("songs", &user_id.to_string())
+            } else {
+                crate::db::ordering::song_rating_sql("songs", &user_id.to_string())
+            };
+            query
+                .order_by(Expr::cust(format!("{value} IS NULL")), Order::Asc)
+                .order_by(Expr::cust(value), order)
+        }
         PlaylistEntrySort::Recent { user_id, stat } => query.order_by(
             Expr::cust(stat.sql(database.sea_backend(), "songs", &user_id.to_string())),
             order,

@@ -884,7 +884,15 @@ fn smart_playlist_order_by(
     };
     let columns = columns
         .iter()
-        .map(|column| format!("{column} {direction}"))
+        // "x IS NULL" columns keep missing values last in both directions
+        .map(|column| {
+            let direction = if column.ends_with(" IS NULL") {
+                "ASC"
+            } else {
+                direction
+            };
+            format!("{column} {direction}")
+        })
         .collect::<Vec<_>>()
         .join(", ");
     format!("{columns}, s.id ASC")
@@ -918,6 +926,16 @@ fn smart_playlist_sort_columns(
         (Postgres, "artist") => &["LOWER(ar.name)", "ar.name"],
         (Sqlite, "album") => &["al.name COLLATE NOCASE"],
         (Postgres, "album") => &["LOWER(al.name)", "al.name"],
+        (Sqlite, "genre") => &["s.genre IS NULL", "s.genre COLLATE NOCASE"],
+        (Postgres, "genre") => &["s.genre IS NULL", "LOWER(s.genre)", "s.genre"],
+        (_, "bitRate") => &["s.bitrate IS NULL", "s.bitrate"],
+        (Sqlite, "format") => &["s.file_format COLLATE NOCASE"],
+        (Postgres, "format") => &["LOWER(s.file_format)"],
+        (_, "starred") => &["st.starred_at IS NULL", "st.starred_at"],
+        (_, "rating") => {
+            let rating = crate::db::ordering::song_rating_sql("s", "ula.user_id");
+            return Some(vec![format!("{rating} IS NULL"), rating]);
+        }
         (_, "year") => &["s.year"],
         (_, "playCount") => &["pc.play_count"],
         (_, "playStarts") => &["ps.play_starts"],

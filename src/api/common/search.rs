@@ -588,14 +588,10 @@ fn hour_seed() -> i64 {
     (secs / 3600) as i64
 }
 
-/// Get ORDER BY clause for song sorting
-pub fn get_song_order_clause(sort: Option<&String>, sort_dir: Option<&String>) -> String {
-    get_song_order_clause_for_search(sort, sort_dir, false)
-}
-
 /// Get ORDER BY clause for song sorting with FTS rank support.
 /// When `is_fts_query` is true and no explicit sort is specified, use FTS5 rank for relevance sorting.
 pub fn get_song_order_clause_for_search(
+    backend: sea_orm::DbBackend,
     sort: Option<&String>,
     sort_dir: Option<&String>,
     is_fts_query: bool,
@@ -618,11 +614,32 @@ pub fn get_song_order_clause_for_search(
             format!("COALESCE(play_starts, 0) {dir}, s.title COLLATE NOCASE {dir}")
         }
         Some("listeningTime") => format!("listening_seconds {dir}, s.title COLLATE NOCASE {dir}"),
+        Some(field @ ("recentPlays" | "recentListeningTime")) => {
+            let stat = crate::db::repo::listening::RecentStat::from_sort_field(field)
+                .expect("recent sort field");
+            format!(
+                "{} {dir}, s.title COLLATE NOCASE {dir}",
+                stat.sql(backend, "s", "ula.user_id")
+            )
+        }
         Some("likes") => format!(
             "COALESCE(like_count, 0) {dir}, last_liked {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"
         ),
         Some("lastPlayed") => format!("last_played {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"),
-        Some("starred") => format!("starred_at {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"),
+        // Subqueries: `starred_at` is only selected with a starred filter
+        Some("starred") => format!(
+            "{} {dir} NULLS LAST, s.title COLLATE NOCASE {dir}",
+            crate::db::ordering::song_starred_at_sql("s", "ula.user_id")
+        ),
+        Some("rating") => format!(
+            "{} {dir} NULLS LAST, s.title COLLATE NOCASE {dir}",
+            crate::db::ordering::song_rating_sql("s", "ula.user_id")
+        ),
+        Some("genre") => format!(
+            "s.genre COLLATE NOCASE {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"
+        ),
+        Some("bitRate") => format!("s.bitrate {dir} NULLS LAST, s.title COLLATE NOCASE {dir}"),
+        Some("format") => format!("s.file_format COLLATE NOCASE {dir}, s.title COLLATE NOCASE {dir}"),
         Some("dateAdded") => format!("s.created_at {dir}, s.title COLLATE NOCASE {dir}"),
         Some("recommended") => {
             let seed = hour_seed();
@@ -1047,6 +1064,7 @@ pub async fn search_songs_for_queue(
         format!(
             "{}, s.id ASC",
             get_song_order_clause_for_search(
+                database.sea_backend(),
                 params.song_sort.as_ref(),
                 params.song_sort_dir.as_ref(),
                 !is_wildcard,
@@ -1607,6 +1625,7 @@ pub async fn search_songs(
         format!(
             "{}, s.id ASC",
             get_song_order_clause_for_search(
+                database.sea_backend(),
                 params.song_sort.as_ref(),
                 params.song_sort_dir.as_ref(),
                 !is_wildcard,

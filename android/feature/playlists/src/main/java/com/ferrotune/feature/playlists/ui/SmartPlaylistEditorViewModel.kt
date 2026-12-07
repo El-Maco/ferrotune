@@ -47,6 +47,11 @@ val SMART_PLAYLIST_SORT_OPTIONS = listOf(
     SmartPlaylistSortOption("dateAdded", "Date Added"),
     SmartPlaylistSortOption("lastPlayed", "Last Played"),
     SmartPlaylistSortOption("duration", "Duration"),
+    SmartPlaylistSortOption("genre", "Genre"),
+    SmartPlaylistSortOption("bitRate", "Bit Rate"),
+    SmartPlaylistSortOption("format", "Format"),
+    SmartPlaylistSortOption("starred", "Favorited"),
+    SmartPlaylistSortOption("rating", "Rating"),
 )
 
 data class SmartPlaylistEditorUiState(

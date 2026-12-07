@@ -233,6 +233,60 @@ pub fn filter_and_sort_songs(
     sort_songs(filtered, sort, sort_dir)
 }
 
+/// [`filter_and_sort_songs`] that also sorts by the user's recent statistics
+/// (`recentPlays`, `recentListeningTime`), which in-memory songs don't carry:
+/// by the value, then title (case-insensitive) in the same direction, then id,
+/// like the library and collection pages order them in SQL.
+pub async fn filter_and_sort_songs_for_user(
+    database: &crate::db::Database,
+    user_id: i64,
+    songs: Vec<Song>,
+    filter: Option<&str>,
+    sort: Option<&str>,
+    sort_dir: Option<&str>,
+) -> crate::error::Result<Vec<Song>> {
+    use crate::db::repo::listening::{recent_stats_map, RecentStat};
+
+    let descending = sort_dir == Some("desc");
+    if sort == Some("rating") {
+        // Ratings aren't on the song model: rated songs by rating, unrated last
+        let mut songs = filter_songs(songs, filter);
+        let ids: Vec<String> = songs.iter().map(|song| song.id.clone()).collect();
+        let ratings = crate::api::common::starring::get_ratings_map(
+            database,
+            user_id,
+            crate::db::models::ItemType::Song,
+            &ids,
+        )
+        .await?;
+        songs.sort_by(|a, b| {
+            compare_option_nulls_last(&ratings.get(&a.id), &ratings.get(&b.id), descending)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        return Ok(songs);
+    }
+    let Some(stat) = sort.and_then(RecentStat::from_sort_field) else {
+        return Ok(filter_and_sort_songs(songs, filter, sort, sort_dir));
+    };
+    let mut songs = filter_songs(songs, filter);
+    let ids: Vec<String> = songs.iter().map(|song| song.id.clone()).collect();
+    let values = recent_stats_map(database, user_id, &ids, stat).await?;
+    let value = |song: &Song| values.get(&song.id).copied().unwrap_or(0);
+    songs.sort_by(|a, b| {
+        let ordered = value(a)
+            .cmp(&value(b))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        let ordered = if descending {
+            ordered.reverse()
+        } else {
+            ordered
+        };
+        ordered.then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(songs)
+}
+
 /// Sort albums by the specified field and direction.
 pub fn sort_albums(
     mut albums: Vec<Album>,

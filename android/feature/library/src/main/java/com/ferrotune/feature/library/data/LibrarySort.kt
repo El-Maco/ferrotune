@@ -16,10 +16,18 @@ enum class SongSort(val apiValue: String) {
     YEAR("year"),
     DURATION("duration"),
     DATE_ADDED("dateAdded"),
+    GENRE("genre"),
     PLAY_COUNT("playCount"),
+    PLAY_STARTS("playStarts"),
     LISTENING_TIME("listeningTime"),
+    RECENT_PLAYS("recentPlays"),
+    RECENT_LISTENING_TIME("recentListeningTime"),
     LIKES("likes"),
-    LAST_PLAYED("lastPlayed");
+    LAST_PLAYED("lastPlayed"),
+    BIT_RATE("bitRate"),
+    FORMAT("format"),
+    STARRED("starred"),
+    RATING("rating");
 
     companion object {
         fun fromApiValue(value: String?): SongSort? = entries.firstOrNull { it.apiValue == value }

@@ -270,6 +270,14 @@ pub(crate) fn collection_song_sort(
         "listeningTime" => Ok(CollectionSongSort::ListeningTime),
         "likes" => Ok(CollectionSongSort::Likes),
         "lastPlayed" => Ok(CollectionSongSort::LastPlayed),
+        "starred" => Ok(CollectionSongSort::Starred),
+        "rating" => Ok(CollectionSongSort::Rating),
+        value if crate::db::repo::listening::RecentStat::from_sort_field(value).is_some() => {
+            Ok(CollectionSongSort::Recent(
+                crate::db::repo::listening::RecentStat::from_sort_field(value)
+                    .expect("recent sort field"),
+            ))
+        }
         value => Err(crate::error::Error::InvalidRequest(format!(
             "unsupported collection song sort: {value}"
         ))

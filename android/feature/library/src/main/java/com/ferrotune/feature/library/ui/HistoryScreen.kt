@@ -354,7 +354,7 @@ fun HistoryScreen(
             extraContent = {
                 SongColumnsMenuRow(songColumns)
                 SortSheetSection(
-                    options = SONG_SORT_OPTIONS,
+                    options = ALL_SONG_SORT_OPTIONS,
                     selectedKey = state.songSort.apiValue,
                     ascending = state.songSortDir == SortDir.ASC,
                     onSelect = viewModel::selectSort,

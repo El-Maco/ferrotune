@@ -1293,8 +1293,8 @@ pub struct GetPlaylistSongsParams {
     #[serde(default)]
     pub count: Option<u32>,
     /// Sort field: custom, name, artist, album, year, dateAdded, addedToPlaylist, duration,
-    /// listeningTime, likes, playCount, playStarts, lastPlayed, recentPlays,
-    /// recentListeningTime (the last 30 days)
+    /// genre, bitRate, format, starred, rating, listeningTime, likes, playCount,
+    /// playStarts, lastPlayed, recentPlays, recentListeningTime (the last 30 days)
     #[serde(default)]
     pub sort: Option<String>,
     /// Sort direction: asc or desc
@@ -1418,45 +1418,9 @@ pub async fn get_playlist_songs(
         return Err(Error::Forbidden("Not authorized to access this playlist".to_string()).into());
     }
 
-    use crate::db::repo::playlists::{
-        PlaylistEntryPageOptions, PlaylistEntrySort, PlaylistEntryTypeFilter,
-    };
+    use crate::db::repo::playlists::{PlaylistEntryPageOptions, PlaylistEntryTypeFilter};
 
-    let sort = match params.sort.as_deref().unwrap_or("custom") {
-        "custom" => PlaylistEntrySort::Custom,
-        "name" | "title" => PlaylistEntrySort::Title,
-        "artist" => PlaylistEntrySort::Artist,
-        "album" => PlaylistEntrySort::Album,
-        "year" => PlaylistEntrySort::Year,
-        "dateAdded" | "created" => PlaylistEntrySort::Created,
-        "addedToPlaylist" => PlaylistEntrySort::AddedToPlaylist,
-        "duration" => PlaylistEntrySort::Duration,
-        "listeningTime" => PlaylistEntrySort::ListeningTime {
-            user_id: user.user_id,
-        },
-        "likes" => PlaylistEntrySort::Likes {
-            user_id: user.user_id,
-        },
-        field @ ("recentPlays" | "recentListeningTime") => PlaylistEntrySort::Recent {
-            user_id: user.user_id,
-            stat: crate::db::repo::listening::RecentStat::from_sort_field(field)
-                .expect("recent sort field"),
-        },
-        "playCount" => PlaylistEntrySort::PlayCount {
-            user_id: user.user_id,
-        },
-        "playStarts" => PlaylistEntrySort::PlayStarts {
-            user_id: user.user_id,
-        },
-        "lastPlayed" => PlaylistEntrySort::LastPlayed {
-            user_id: user.user_id,
-        },
-        value => {
-            return Err(
-                Error::InvalidRequest(format!("unsupported playlist sort field: {value}")).into(),
-            )
-        }
-    };
+    let sort = playlist_entry_sort(params.sort.as_deref(), user.user_id)?;
     let descending = match params.sort_dir.as_deref().unwrap_or("asc") {
         "asc" => false,
         "desc" => true,
@@ -2496,4 +2460,44 @@ pub async fn get_recently_played_playlists(
     entries.truncate(50);
 
     Ok(Json(RecentPlaylistsResponse { playlists: entries }))
+}
+
+/// The playlist entry order for a sort field (`None` is the custom order).
+pub(crate) fn playlist_entry_sort(
+    value: Option<&str>,
+    user_id: i64,
+) -> FerrotuneApiResult<crate::db::repo::playlists::PlaylistEntrySort> {
+    use crate::db::repo::playlists::PlaylistEntrySort;
+
+    Ok(match value.unwrap_or("custom") {
+        "custom" => PlaylistEntrySort::Custom,
+        "name" | "title" => PlaylistEntrySort::Title,
+        "artist" => PlaylistEntrySort::Artist,
+        "album" => PlaylistEntrySort::Album,
+        "year" => PlaylistEntrySort::Year,
+        "dateAdded" | "created" => PlaylistEntrySort::Created,
+        "addedToPlaylist" => PlaylistEntrySort::AddedToPlaylist,
+        "duration" => PlaylistEntrySort::Duration,
+        "genre" => PlaylistEntrySort::Genre,
+        "trackNumber" => PlaylistEntrySort::TrackNumber,
+        "bitRate" => PlaylistEntrySort::BitRate,
+        "format" => PlaylistEntrySort::Format,
+        "starred" => PlaylistEntrySort::Starred { user_id },
+        "rating" => PlaylistEntrySort::Rating { user_id },
+        "listeningTime" => PlaylistEntrySort::ListeningTime { user_id },
+        "likes" => PlaylistEntrySort::Likes { user_id },
+        field @ ("recentPlays" | "recentListeningTime") => PlaylistEntrySort::Recent {
+            user_id,
+            stat: crate::db::repo::listening::RecentStat::from_sort_field(field)
+                .expect("recent sort field"),
+        },
+        "playCount" => PlaylistEntrySort::PlayCount { user_id },
+        "playStarts" => PlaylistEntrySort::PlayStarts { user_id },
+        "lastPlayed" => PlaylistEntrySort::LastPlayed { user_id },
+        value => {
+            return Err(
+                Error::InvalidRequest(format!("unsupported playlist sort field: {value}")).into(),
+            )
+        }
+    })
 }

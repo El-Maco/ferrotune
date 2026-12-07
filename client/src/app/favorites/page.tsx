@@ -1183,6 +1183,8 @@ const songSortOptions = [
   { value: "playCount", label: "Play Count" },
   { value: "playStarts", label: "Play Starts" },
   { value: "listeningTime", label: "Listening Time" },
+  { value: "recentPlays", label: "Recent Plays (30 days)" },
+  { value: "recentListeningTime", label: "Recent Listening Time (30 days)" },
   { value: "likes", label: "Likes" },
   { value: "lastPlayed", label: "Last Played" },
   { value: "duration", label: "Duration" },

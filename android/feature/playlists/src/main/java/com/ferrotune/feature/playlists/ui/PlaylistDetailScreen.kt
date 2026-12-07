@@ -132,19 +132,37 @@ import com.ferrotune.feature.downloads.ui.ContainerDownloadMenuItem
 import com.ferrotune.feature.downloads.ui.ContainerDownloadType
 import com.ferrotune.feature.playlists.data.PlaylistRepository
 
-internal val playlistSortOptions = listOf(
+/** Web smart playlist page sort menu (the shared song list toolbar). */
+internal val smartPlaylistSortOptions = listOf(
     SortOption("custom", "Custom order"),
     SortOption("name", "Title"),
     SortOption("artist", "Artist"),
     SortOption("album", "Album"),
+    SortOption("year", "Year"),
+    SortOption("genre", "Genre"),
     SortOption("dateAdded", "Date added"),
-    SortOption("duration", "Duration"),
-    SortOption("listeningTime", "Listening time"),
     SortOption("playCount", "Play count"),
+    SortOption("playStarts", "Play starts"),
+    SortOption("listeningTime", "Listening time"),
     SortOption("recentPlays", "Recent plays (30 days)"),
     SortOption("recentListeningTime", "Recent listening time (30 days)"),
     SortOption("likes", "Likes"),
+    SortOption("lastPlayed", "Last played"),
+    SortOption("duration", "Duration"),
+    SortOption("bitRate", "Bit rate"),
+    SortOption("format", "Format"),
+    SortOption("starred", "Favorited"),
+    SortOption("rating", "Rating"),
 )
+
+/** Web playlist page sort menu: the smart playlist one plus "Added to playlist". */
+internal val playlistSortOptions = smartPlaylistSortOptions.flatMap { option ->
+    if (option.key == "dateAdded") {
+        listOf(option, SortOption("addedToPlaylist", "Added to playlist"))
+    } else {
+        listOf(option)
+    }
+}
 
 /** Web playlist header tile: `from-emerald-500 to-emerald-800`. */
 private val PlaylistIconGradient = listOf(Color(0xFF10B981), Color(0xFF065F46))

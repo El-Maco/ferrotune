@@ -125,6 +125,8 @@ export type SortField =
   | "playCount"
   | "playStarts"
   | "listeningTime"
+  | "recentPlays"
+  | "recentListeningTime"
   | "likes"
   | "lastPlayed"
   | "duration"

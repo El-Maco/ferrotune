@@ -236,7 +236,9 @@ test.describe("Sorting and Filtering", () => {
     await page.getByRole("button", { name: /list view/i }).click();
 
     await page.getByRole("button", { name: /sort options/i }).click();
-    await page.getByRole("menuitem", { name: /listening time/i }).click();
+    await page
+      .getByRole("menuitem", { name: "Listening Time", exact: true })
+      .click();
     // Choosing the active field again flips it to most listened first.
     const mostListenedFirst = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -246,8 +248,30 @@ test.describe("Sorting and Filtering", () => {
       );
     });
     await page.getByRole("button", { name: /sort options/i }).click();
-    await page.getByRole("menuitem", { name: /listening time/i }).click();
+    await page
+      .getByRole("menuitem", { name: "Listening Time", exact: true })
+      .click();
     await mostListenedFirst;
+
+    await expect(
+      page.locator('[data-testid="song-row"]').first(),
+    ).toContainText("Third Song");
+
+    // The last 30 days only: the play a minute ago still counts
+    const recentFirst = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.searchParams.get("songSort") === "recentListeningTime" &&
+        url.searchParams.get("songSortDir") === "desc"
+      );
+    });
+    for (let click = 0; click < 2; click++) {
+      await page.getByRole("button", { name: /sort options/i }).click();
+      await page
+        .getByRole("menuitem", { name: /recent listening time/i })
+        .click();
+    }
+    await recentFirst;
 
     await expect(
       page.locator('[data-testid="song-row"]').first(),

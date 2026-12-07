@@ -58,6 +58,11 @@ const SORT_FIELDS = [
   { value: "dateAdded", label: "Date Added" },
   { value: "lastPlayed", label: "Last Played" },
   { value: "duration", label: "Duration" },
+  { value: "genre", label: "Genre" },
+  { value: "bitRate", label: "Bit Rate" },
+  { value: "format", label: "Format" },
+  { value: "starred", label: "Favorited" },
+  { value: "rating", label: "Rating" },
 ];
 
 type SmartPlaylistPreset = {

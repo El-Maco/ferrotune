@@ -5,7 +5,7 @@
 
 use crate::api::common::browse::song_to_response_with_stats;
 use crate::api::common::models::{SongPlayStats, SongResponse};
-use crate::api::common::sorting::filter_and_sort_songs;
+use crate::api::common::sorting::filter_and_sort_songs_for_user;
 use crate::api::common::starring::{get_ratings_map, get_starred_map};
 use crate::api::common::utils::format_datetime_iso;
 use crate::api::inline_thumbnails::get_song_thumbnails_base64;
@@ -84,12 +84,15 @@ pub async fn fetch_play_history(
         .collect();
 
     // Apply server-side filtering and sorting
-    let songs = filter_and_sort_songs(
+    let songs = filter_and_sort_songs_for_user(
+        database,
+        user_id,
         songs,
         params.filter.as_deref(),
         params.sort.as_deref(),
         params.sort_dir.as_deref(),
-    );
+    )
+    .await?;
 
     // Get total count of unique songs in history
     let total: i64 =

@@ -579,8 +579,15 @@ pub enum CollectionSongSort {
     PlayCount,
     PlayStarts,
     ListeningTime,
+    /// Plays or listening time within the last
+    /// [`crate::db::repo::listening::RECENT_STATS_DAYS`] days.
+    Recent(crate::db::repo::listening::RecentStat),
     Likes,
     LastPlayed,
+    /// When the user favorited the song; non-favorites last.
+    Starred,
+    /// The user's rating; unrated songs last.
+    Rating,
 }
 
 #[derive(Debug)]
@@ -679,7 +686,10 @@ fn order_collection_songs(
             order.clone(),
         ),
         CollectionSongSort::Genre => query.order_by(
-            case_insensitive_order(database.sea_backend(), SongColumn::Genre),
+            case_insensitive_order(
+                database.sea_backend(),
+                (entity::songs::Entity, SongColumn::Genre),
+            ),
             order.clone(),
         ),
         CollectionSongSort::DateAdded => query.order_by(SongColumn::CreatedAt, order.clone()),
@@ -712,6 +722,10 @@ fn order_collection_songs(
             )),
             order.clone(),
         ),
+        CollectionSongSort::Recent(stat) => query.order_by(
+            Expr::cust(stat.sql(database.sea_backend(), "songs", &user_id.to_string())),
+            order.clone(),
+        ),
         CollectionSongSort::Likes => query.order_by(
             Expr::cust(format!(
                 "(SELECT COUNT(*) FROM song_likes sl \
@@ -719,6 +733,16 @@ fn order_collection_songs(
             )),
             order.clone(),
         ),
+        CollectionSongSort::Starred | CollectionSongSort::Rating => {
+            let value = if sort == CollectionSongSort::Starred {
+                crate::db::ordering::song_starred_at_sql("songs", &user_id.to_string())
+            } else {
+                crate::db::ordering::song_rating_sql("songs", &user_id.to_string())
+            };
+            query
+                .order_by(Expr::cust(format!("{value} IS NULL")), Order::Asc)
+                .order_by(Expr::cust(value), order.clone())
+        }
         CollectionSongSort::LastPlayed => {
             let last_played = format!(
                 "(SELECT MAX(sc.played_at) FROM scrobbles sc \

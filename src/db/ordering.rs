@@ -27,3 +27,20 @@ where
         _ => SimpleExpr::FunctionCall(Func::lower(col_expr)),
     }
 }
+
+/// SQL for the user's 1–5 rating of a song (NULL when unrated): `song` is the
+/// alias of the `songs` row, `user` an expression for the user id.
+pub fn song_rating_sql(song: &str, user: &str) -> String {
+    format!(
+        "(SELECT r.rating FROM ratings r WHERE r.user_id = {user} \
+         AND r.item_type = 'song' AND r.item_id = {song}.id)"
+    )
+}
+
+/// SQL for when the user favorited a song (NULL when not a favorite).
+pub fn song_starred_at_sql(song: &str, user: &str) -> String {
+    format!(
+        "(SELECT sr.starred_at FROM starred sr WHERE sr.user_id = {user} \
+         AND sr.item_type = 'song' AND sr.item_id = {song}.id)"
+    )
+}

@@ -482,7 +482,7 @@ pub async fn get_songs_by_genre_logic(
     sort: Option<&str>,
     sort_dir: Option<&str>,
 ) -> crate::error::Result<Vec<SongResponse>> {
-    use crate::api::common::sorting::filter_and_sort_songs;
+    use crate::api::common::sorting::filter_and_sort_songs_for_user;
 
     let count = count.min(500);
 
@@ -492,7 +492,8 @@ pub async fn get_songs_by_genre_logic(
         crate::db::repo::browse::get_songs_by_ids_for_user(database, &song_ids, user_id).await?;
 
     // Apply server-side filtering and sorting
-    let songs = filter_and_sort_songs(songs, filter, sort, sort_dir);
+    let songs =
+        filter_and_sort_songs_for_user(database, user_id, songs, filter, sort, sort_dir).await?;
 
     // Get starred status and ratings for songs
     let song_ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
@@ -600,14 +601,17 @@ pub async fn get_most_played_recently_logic(
     }
 
     if should_post_process {
-        use crate::api::common::sorting::filter_and_sort_songs;
+        use crate::api::common::sorting::filter_and_sort_songs_for_user;
 
-        songs = filter_and_sort_songs(
+        songs = filter_and_sort_songs_for_user(
+            database,
+            user_id,
             songs,
             view_options.filter,
             view_options.sort,
             view_options.sort_dir,
-        );
+        )
+        .await?;
     }
 
     let filtered_total = if should_post_process {
@@ -720,12 +724,15 @@ pub async fn get_most_liked_song_models(
     if !post_process {
         return Ok((songs, total));
     }
-    let songs = crate::api::common::sorting::filter_and_sort_songs(
+    let songs = crate::api::common::sorting::filter_and_sort_songs_for_user(
+        database,
+        user_id,
         songs,
         view_options.filter,
         view_options.sort.or(Some("likes")),
         view_options.sort_dir.or(Some("desc")),
-    );
+    )
+    .await?;
     let filtered_total = songs.len() as i64;
     Ok((
         songs

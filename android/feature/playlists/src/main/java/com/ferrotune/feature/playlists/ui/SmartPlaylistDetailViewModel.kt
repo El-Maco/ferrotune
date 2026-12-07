@@ -99,7 +99,7 @@ class SmartPlaylistDetailViewModel @Inject constructor(
             state.update {
                 it.copy(
                     sort = stored.field.takeIf { field ->
-                        playlistSortOptions.any { it.key == field }
+                        smartPlaylistSortOptions.any { it.key == field }
                     } ?: PlaylistRepository.PLAYLIST_SORT_CUSTOM,
                     sortDir = stored.direction.takeIf { direction ->
                         direction == "asc" || direction == "desc"

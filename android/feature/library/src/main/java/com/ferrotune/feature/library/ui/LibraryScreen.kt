@@ -119,30 +119,54 @@ import com.ferrotune.feature.library.data.SongSort
 
 internal const val CUSTOM_SORT = "custom"
 
-internal val SONG_SORT_OPTIONS = listOf(
-    SortOption(SongSort.TITLE.apiValue, "Title"),
-    SortOption(SongSort.ARTIST.apiValue, "Artist"),
-    SortOption(SongSort.ALBUM.apiValue, "Album"),
-    SortOption(SongSort.YEAR.apiValue, "Year"),
-    SortOption(SongSort.DURATION.apiValue, "Duration"),
-    SortOption(SongSort.DATE_ADDED.apiValue, "Date added"),
-    SortOption(SongSort.PLAY_COUNT.apiValue, "Play count"),
-    SortOption(SongSort.LISTENING_TIME.apiValue, "Listening time"),
-    SortOption(SongSort.LIKES.apiValue, "Likes"),
-    SortOption(SongSort.LAST_PLAYED.apiValue, "Last played"),
+private fun songSortOption(sort: SongSort, label: String) = SortOption(sort.apiValue, label)
+
+/**
+ * Every song sort the server supports on song lists, in the web menu's order
+ * (`song-list-toolbar.tsx`); the views below take the web view's subset.
+ */
+private val TITLE_TO_YEAR = listOf(
+    songSortOption(SongSort.TITLE, "Title"),
+    songSortOption(SongSort.ARTIST, "Artist"),
+    songSortOption(SongSort.ALBUM, "Album"),
+    songSortOption(SongSort.YEAR, "Year"),
+)
+internal val PLAY_STAT_SORT_OPTIONS = listOf(
+    songSortOption(SongSort.PLAY_COUNT, "Play count"),
+    songSortOption(SongSort.PLAY_STARTS, "Play starts"),
+    songSortOption(SongSort.LISTENING_TIME, "Listening time"),
+    songSortOption(SongSort.RECENT_PLAYS, "Recent plays (30 days)"),
+    songSortOption(SongSort.RECENT_LISTENING_TIME, "Recent listening time (30 days)"),
+    songSortOption(SongSort.LIKES, "Likes"),
+    songSortOption(SongSort.LAST_PLAYED, "Last played"),
+    songSortOption(SongSort.DURATION, "Duration"),
 )
 
-internal val DETAIL_SONG_SORT_OPTIONS = listOf(
-    SortOption(CUSTOM_SORT, "Custom order"),
-    SortOption(SongSort.TITLE.apiValue, "Title"),
-    SortOption(SongSort.ARTIST.apiValue, "Artist"),
-    SortOption(SongSort.ALBUM.apiValue, "Album"),
-    SortOption(SongSort.YEAR.apiValue, "Year"),
-    SortOption(SongSort.DURATION.apiValue, "Duration"),
-    SortOption(SongSort.DATE_ADDED.apiValue, "Date added"),
-    SortOption(SongSort.LISTENING_TIME.apiValue, "Listening time"),
-    SortOption(SongSort.LIKES.apiValue, "Likes"),
-)
+/** Web library Songs tab. */
+internal val SONG_SORT_OPTIONS = TITLE_TO_YEAR +
+    songSortOption(SongSort.DATE_ADDED, "Date added") +
+    PLAY_STAT_SORT_OPTIONS
+
+/** Web favorites Songs tab. */
+internal val FAVORITE_SONG_SORT_OPTIONS = TITLE_TO_YEAR +
+    songSortOption(SongSort.GENRE, "Genre") +
+    songSortOption(SongSort.DATE_ADDED, "Date added") +
+    PLAY_STAT_SORT_OPTIONS +
+    songSortOption(SongSort.STARRED, "Favorited") +
+    songSortOption(SongSort.RATING, "Rating")
+
+/** Web song list toolbar (history, collection details, playlists). */
+internal val ALL_SONG_SORT_OPTIONS = TITLE_TO_YEAR +
+    songSortOption(SongSort.GENRE, "Genre") +
+    songSortOption(SongSort.DATE_ADDED, "Date added") +
+    PLAY_STAT_SORT_OPTIONS +
+    songSortOption(SongSort.BIT_RATE, "Bit rate") +
+    songSortOption(SongSort.FORMAT, "Format") +
+    songSortOption(SongSort.STARRED, "Favorited") +
+    songSortOption(SongSort.RATING, "Rating")
+
+internal val DETAIL_SONG_SORT_OPTIONS =
+    listOf(SortOption(CUSTOM_SORT, "Custom order")) + ALL_SONG_SORT_OPTIONS
 
 internal val ALBUM_SORT_OPTIONS = listOf(
     SortOption(AlbumSort.NAME.apiValue, "Name"),
