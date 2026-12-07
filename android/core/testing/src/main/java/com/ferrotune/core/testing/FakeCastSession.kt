@@ -18,7 +18,12 @@ class FakeCastSession : CastSessionPort {
     }
 
     fun connect(deviceName: String = "Living Room") {
-        state.value = CastConnectionState(available = true, connectionState = CastConnectionState.STATE_CONNECTED, deviceName = deviceName)
+        state.value = CastConnectionState(available = true, connectionState = CastConnectionState.STATE_CONNECTED, deviceName = deviceName, sessionActive = true)
+    }
+
+    /** The connection drops while the Cast session lives on (the SDK reconnects). */
+    fun suspend() {
+        state.value = state.value.copy(connectionState = CastConnectionState.STATE_CONNECTING)
     }
 
     fun disconnect() {

@@ -86,17 +86,19 @@ class CastPlaybackHandoff(
     /** The receiver's last reported state, for the hand-back after it disconnects. */
     private var lastStatus: CastMediaStatus? = null
 
+    /** The session this handoff gave to the receiver; only that one is handed back. */
+    private var claimedSessionId: String? = null
+
     fun start() {
         if (started) return
         started = true
         scope.launch {
-            var wasConnected = false
-            cast.state.map { it.isConnected }.distinctUntilChanged().collectLatest { connected ->
-                if (connected) {
-                    wasConnected = true
+            // Follows the Cast session, not the connection: a suspended session
+            // (Wi-Fi blip, dozing phone) keeps casting while the SDK reconnects.
+            cast.state.map { it.sessionActive }.distinctUntilChanged().collectLatest { active ->
+                if (active) {
                     castToReceiver()
-                } else if (wasConnected) {
-                    wasConnected = false
+                } else {
                     handBackToPhone()
                 }
             }
@@ -109,7 +111,9 @@ class CastPlaybackHandoff(
     }
 
     private suspend fun castToReceiver() {
-        val local = playback.state.value
+        // A Cast session resumed at app start can come up before the playback
+        // session does; wait for it rather than never claiming.
+        val local = playback.state.first { it.sessionId != null }
         val sessionId = local.sessionId ?: return
         val receiverId = castClientId(accounts.clientId())
         lastStatus = null
@@ -118,6 +122,7 @@ class CastPlaybackHandoff(
         // queue, possibly songs ahead of the paused phone: adopt it instead of
         // reloading it from the phone's stale position (web `claimCastAndAdopt`).
         val playing = withTimeoutOrNull(RECEIVER_STATUS_WAIT_MS) { cast.status.first { it.songId != null } }
+        claimedSessionId = sessionId
         claim(
             sessionId,
             receiverId,
@@ -183,7 +188,8 @@ class CastPlaybackHandoff(
     }
 
     private suspend fun handBackToPhone() {
-        val sessionId = playback.state.value.sessionId ?: return
+        val sessionId = claimedSessionId ?: return
+        claimedSessionId = null
         val myClientId = accounts.clientId()
         val status = lastStatus
         lastStatus = null

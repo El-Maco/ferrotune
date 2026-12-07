@@ -205,6 +205,60 @@ class CastPlaybackHandoffTest {
     }
 
     @Test
+    fun `a suspended session keeps casting instead of handing back to the phone`() = runTest {
+        val harness = Harness(this, phonePlaying)
+        try {
+            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "c", queuePosition = 13)
+            harness.cast.connect()
+            runCurrent()
+            harness.cast.suspend()
+            runCurrent()
+            harness.cast.connect()
+            advanceTimeBy(5_001)
+
+            assertEquals(1, harness.api.commands.size)
+            assertEquals(receiver, harness.api.commands.single().clientId)
+            assertEquals(0, harness.playback.resyncs)
+        } finally {
+            harness.handoff.stop()
+        }
+    }
+
+    @Test
+    fun `a session resumed before the playback session exists is claimed once it does`() = runTest {
+        val harness = Harness(this, phonePlaying.copy(sessionId = null))
+        try {
+            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "c", queuePosition = 13)
+            harness.cast.connect()
+            runCurrent()
+            assertTrue(harness.api.commands.isEmpty())
+
+            harness.playback.state.value = phonePlaying
+            runCurrent()
+
+            assertEquals(receiver, harness.api.commands.single().clientId)
+        } finally {
+            harness.handoff.stop()
+        }
+    }
+
+    @Test
+    fun `a session that ends before it was claimed is not handed back`() = runTest {
+        val harness = Harness(this, phonePlaying.copy(sessionId = null))
+        try {
+            harness.cast.connect()
+            runCurrent()
+            harness.cast.disconnect()
+            runCurrent()
+
+            assertTrue(harness.api.commands.isEmpty())
+            assertEquals(0, harness.playback.resyncs)
+        } finally {
+            harness.handoff.stop()
+        }
+    }
+
+    @Test
     fun `the app starting while not casting changes nothing`() = runTest {
         val harness = Harness(this, phonePlaying)
         try {

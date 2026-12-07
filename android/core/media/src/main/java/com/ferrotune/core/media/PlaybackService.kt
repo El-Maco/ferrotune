@@ -4726,7 +4726,9 @@ class PlaybackService : MediaSessionService() {
      */
     suspend fun castMediaItems(): List<CastMediaItem> {
         if (queue.isEmpty()) return emptyList()
-        val urlToken = withContext(Dispatchers.IO) { apiClient.ensureMediaUrlToken() }
+        // A fresh token: the receiver fetches each URL only when that track
+        // starts, so a cached token near its expiry would 401 a few songs in.
+        val urlToken = withContext(Dispatchers.IO) { apiClient.ensureMediaUrlToken(forceRefresh = true) }
         return queue.mapIndexed { index, track ->
             CastMediaItem(
                 songId = track.id,

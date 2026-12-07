@@ -46,6 +46,13 @@ data class CastConnectionState(
     val available: Boolean = false,
     val connectionState: String = STATE_UNAVAILABLE,
     val deviceName: String? = null,
+    /**
+     * True from the moment a Cast session has started (or resumed) until it
+     * ends. Unlike [isConnected] it stays true while the session is suspended
+     * (a Wi-Fi blip, the phone dozing) and the SDK reconnects, so session
+     * handoff doesn't bounce the session to the phone and back on every blip.
+     */
+    val sessionActive: Boolean = false,
 ) {
     val isConnected: Boolean get() = connectionState == STATE_CONNECTED
 
@@ -91,6 +98,7 @@ class CastManager @Inject constructor(
 
     private var castContext: CastContext? = null
     private var remoteMediaClient: RemoteMediaClient? = null
+    private var sessionActive = false
     private var statusUpdatesRunning = false
 
     private val statusUpdateRunnable = object : Runnable {
@@ -112,39 +120,51 @@ class CastManager @Inject constructor(
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) = emitStateChanged()
 
-        override fun onSessionStarted(session: CastSession, sessionId: String) {
-            attachRemoteMediaClient(session.remoteMediaClient)
-            emitStateChanged()
-            emitMediaStatus()
-        }
+        override fun onSessionStarted(session: CastSession, sessionId: String) =
+            activateSession(session)
 
         override fun onSessionStartFailed(session: CastSession, error: Int) {
             Log.w(TAG, "Cast session start failed: $error")
-            emitStateChanged()
+            endSessionState()
         }
 
         override fun onSessionEnding(session: CastSession) = emitStateChanged()
 
-        override fun onSessionEnded(session: CastSession, error: Int) {
-            detachRemoteMediaClient()
-            emitStateChanged()
-        }
+        override fun onSessionEnded(session: CastSession, error: Int) = endSessionState()
 
         override fun onSessionResuming(session: CastSession, sessionId: String) =
             emitStateChanged()
 
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
-            attachRemoteMediaClient(session.remoteMediaClient)
-            emitStateChanged()
-            emitMediaStatus()
-        }
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) =
+            activateSession(session)
 
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
-            detachRemoteMediaClient()
-            emitStateChanged()
+            Log.w(TAG, "Cast session resume failed: $error")
+            endSessionState()
         }
 
-        override fun onSessionSuspended(session: CastSession, reason: Int) = emitStateChanged()
+        override fun onSessionSuspended(session: CastSession, reason: Int) {
+            Log.w(TAG, "Cast session suspended: $reason")
+            emitStateChanged()
+        }
+    }
+
+    /**
+     * The new session's media client and status are in place before
+     * [CastConnectionState.sessionActive] turns true, so observers never read
+     * the previous session's receiver status as this one's.
+     */
+    private fun activateSession(session: CastSession) {
+        attachRemoteMediaClient(session.remoteMediaClient)
+        emitMediaStatus()
+        sessionActive = true
+        emitStateChanged()
+    }
+
+    private fun endSessionState() {
+        sessionActive = false
+        detachRemoteMediaClient()
+        emitStateChanged()
     }
 
     fun initialize() {
@@ -159,8 +179,13 @@ class CastManager @Inject constructor(
                     sessionListener,
                     CastSession::class.java,
                 )
-                attachRemoteMediaClient(context.sessionManager.currentCastSession?.remoteMediaClient)
-                emitStateChanged()
+                val current = context.sessionManager.currentCastSession
+                if (current?.isConnected == true) {
+                    activateSession(current)
+                } else {
+                    attachRemoteMediaClient(current?.remoteMediaClient)
+                    emitStateChanged()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Cast framework unavailable", e)
                 _state.value = CastConnectionState(
@@ -288,6 +313,8 @@ class CastManager @Inject constructor(
         remoteMediaClient?.unregisterCallback(remoteMediaClientCallback)
         remoteMediaClient = null
         stopStatusUpdates()
+        // Never let the next session read this receiver's last track.
+        _status.value = CastMediaStatus()
     }
 
     private fun startStatusUpdates() {
@@ -343,6 +370,7 @@ class CastManager @Inject constructor(
             available = context != null,
             connectionState = castStateName(context?.castState),
             deviceName = session?.castDevice?.friendlyName,
+            sessionActive = sessionActive,
         )
     }
 
