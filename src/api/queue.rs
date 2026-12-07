@@ -25,6 +25,7 @@ use crate::db::models::{
 };
 use crate::db::queries;
 use crate::db::repo;
+use crate::db::repo::listening::RecentStat;
 use crate::error::{Error, FerrotuneApiError, FerrotuneApiResult};
 use axum::{
     extract::{Path, Query, State},
@@ -962,6 +963,29 @@ async fn broadcast_position_updated(state: &AppState, session_id: &str, client_i
 
 /// POST /api/queue/start - Start a new queue from a source
 ///
+/// Orders playlist songs by a recent statistic like the playlist page does:
+/// by the value, ties in playlist order, the whole order reversed for `desc`.
+async fn order_by_recent_stat<T>(
+    database: &crate::db::Database,
+    user_id: i64,
+    items: Vec<T>,
+    song_id: impl Fn(&T) -> &str,
+    stat: RecentStat,
+    sort_dir: Option<&str>,
+) -> crate::error::Result<Vec<T>> {
+    let ids: Vec<String> = items.iter().map(|item| song_id(item).to_string()).collect();
+    let values = repo::listening::recent_stats_map(database, user_id, &ids, stat).await?;
+    let mut keyed: Vec<(i64, T)> = items
+        .into_iter()
+        .map(|item| (values.get(song_id(&item)).copied().unwrap_or(0), item))
+        .collect();
+    keyed.sort_by_key(|(value, _)| *value);
+    if sort_dir == Some("desc") {
+        keyed.reverse();
+    }
+    Ok(keyed.into_iter().map(|(_, item)| item).collect())
+}
+
 /// Materializes a queue from the specified source (album, artist, playlist, etc.),
 /// optionally applying shuffle and storing the result server-side.
 ///
@@ -1085,7 +1109,26 @@ pub async fn start_queue(
             });
         }
 
+        let recent_stat = sort_field.and_then(RecentStat::from_sort_field);
+        if let Some(stat) = recent_stat {
+            paired = order_by_recent_stat(
+                &state.database,
+                user.user_id,
+                paired,
+                |(_, song)| song.id.as_str(),
+                stat,
+                sort_dir,
+            )
+            .await?;
+        }
+
         // Sort the paired vec using the same sort logic
+        // (already in order when sorted by a recent statistic)
+        let (sort_field, sort_dir) = if recent_stat.is_some() {
+            (None, None)
+        } else {
+            (sort_field, sort_dir)
+        };
         let songs_only: Vec<_> = paired.iter().map(|(_, s)| s.clone()).collect();
         let sorted_songs = sorting::filter_and_sort_songs(songs_only, None, sort_field, sort_dir);
 
@@ -2888,6 +2931,18 @@ pub(crate) async fn materialize_queue_songs(
             let playlist_id = source_id
                 .ok_or_else(|| Error::InvalidRequest("Playlist ID required".to_string()))?;
             let songs = queries::get_playlist_songs(database, playlist_id, user_id).await?;
+            if let Some(stat) = sort_field.as_deref().and_then(RecentStat::from_sort_field) {
+                let songs = sorting::filter_songs(songs, text_filter);
+                return Ok(order_by_recent_stat(
+                    database,
+                    user_id,
+                    songs,
+                    |song| song.id.as_str(),
+                    stat,
+                    sort_dir.as_deref(),
+                )
+                .await?);
+            }
             // Apply text filtering and sorting if provided
             Ok(sorting::filter_and_sort_songs(
                 songs,

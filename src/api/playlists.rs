@@ -1293,7 +1293,8 @@ pub struct GetPlaylistSongsParams {
     #[serde(default)]
     pub count: Option<u32>,
     /// Sort field: custom, name, artist, album, year, dateAdded, addedToPlaylist, duration,
-    /// listeningTime, likes, playCount, playStarts, lastPlayed
+    /// listeningTime, likes, playCount, playStarts, lastPlayed, recentPlays,
+    /// recentListeningTime (the last 30 days)
     #[serde(default)]
     pub sort: Option<String>,
     /// Sort direction: asc or desc
@@ -1435,6 +1436,11 @@ pub async fn get_playlist_songs(
         },
         "likes" => PlaylistEntrySort::Likes {
             user_id: user.user_id,
+        },
+        field @ ("recentPlays" | "recentListeningTime") => PlaylistEntrySort::Recent {
+            user_id: user.user_id,
+            stat: crate::db::repo::listening::RecentStat::from_sort_field(field)
+                .expect("recent sort field"),
         },
         "playCount" => PlaylistEntrySort::PlayCount {
             user_id: user.user_id,

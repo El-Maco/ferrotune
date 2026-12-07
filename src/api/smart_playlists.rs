@@ -7,6 +7,7 @@ use crate::api::auth::FerrotuneAuthenticatedUser;
 use crate::api::common::utils::format_datetime_iso_ms;
 use crate::api::AppState;
 use crate::db::models::SmartPlaylist;
+use crate::db::repo::listening::RecentStat;
 use crate::db::Database;
 use crate::error::{Error, FerrotuneApiResult};
 use axum::{
@@ -197,7 +198,8 @@ pub struct SmartPlaylistSongsParams {
     /// Filter string (searches title, artist, album)
     pub filter: Option<String>,
     /// Sort field override (if None, uses playlist's defined sort)
-    /// Valid values: custom, title, artist, album, year, playCount, dateAdded, lastPlayed, duration
+    /// Valid values: custom, title, artist, album, year, playCount, dateAdded, lastPlayed, duration,
+    /// recentPlays, recentListeningTime
     pub sort_field: Option<String>,
     /// Sort direction override (if None, uses playlist's defined sort)
     /// Valid values: asc, desc
@@ -902,6 +904,14 @@ fn smart_playlist_sort_columns(
     use SmartPlaylistSqlDialect::{Postgres, Sqlite};
     let columns: &[&str] = match (dialect, sort_field?) {
         (_, "listeningTime") => return Some(vec![smart_playlist_listening_seconds()]),
+        (_, field) if RecentStat::from_sort_field(field).is_some() => {
+            let backend = match dialect {
+                Postgres => sea_orm::DbBackend::Postgres,
+                Sqlite => sea_orm::DbBackend::Sqlite,
+            };
+            let stat = RecentStat::from_sort_field(field)?;
+            return Some(vec![stat.sql(backend, "s", "ula.user_id")]);
+        }
         (Sqlite, "title" | "name") => &["s.title COLLATE NOCASE"],
         (Postgres, "title" | "name") => &["LOWER(s.title)", "s.title"],
         (Sqlite, "artist") => &["ar.name COLLATE NOCASE"],
@@ -1500,8 +1510,9 @@ fn build_where_clause(
         return Ok((String::new(), vec![]));
     }
 
+    // Parenthesized: callers AND this with library access and the text filter
     let joiner = if rules.logic == "or" { " OR " } else { " AND " };
-    Ok((conditions.join(joiner), args))
+    Ok((format!("({})", conditions.join(joiner)), args))
 }
 
 /// Build a single SQL condition from a filter condition

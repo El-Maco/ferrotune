@@ -85,6 +85,98 @@ pub fn listening_seconds_sql(song: &str, user: &str) -> String {
     )
 }
 
+/// Days the "recent plays" and "recent listening time" sorts look back.
+pub const RECENT_STATS_DAYS: i64 = 30;
+
+/// SQL condition: the timestamp `column` lies within the last
+/// [`RECENT_STATS_DAYS`] days.
+fn recent_cutoff_sql(backend: sea_orm::DbBackend, column: &str) -> String {
+    match backend {
+        sea_orm::DbBackend::Postgres => {
+            format!("{column} >= NOW() - INTERVAL '{RECENT_STATS_DAYS} days'")
+        }
+        _ => format!("julianday({column}) >= julianday('now', '-{RECENT_STATS_DAYS} days')"),
+    }
+}
+
+/// SQL for a user's plays (submitted scrobbles) of a song within the last
+/// [`RECENT_STATS_DAYS`] days; arguments as in [`listening_seconds_sql`].
+pub fn recent_play_count_sql(backend: sea_orm::DbBackend, song: &str, user: &str) -> String {
+    format!(
+        "CAST((SELECT COALESCE(SUM(sc.play_count), 0) FROM scrobbles sc \
+         WHERE sc.song_id = {song}.id AND sc.user_id = {user} \
+         AND sc.submission = TRUE AND {}) AS BIGINT)",
+        recent_cutoff_sql(backend, "sc.played_at")
+    )
+}
+
+/// SQL for the seconds a user listened to a song within the last
+/// [`RECENT_STATS_DAYS`] days, capped per session like
+/// [`listening_seconds_sql`].
+pub fn recent_listening_seconds_sql(backend: sea_orm::DbBackend, song: &str, user: &str) -> String {
+    format!(
+        "CAST((SELECT COALESCE(SUM(CASE WHEN {song}.duration > 0 \
+         AND ls.duration_seconds > 2 * {song}.duration \
+         THEN 2 * {song}.duration ELSE ls.duration_seconds END), 0) \
+         FROM listening_sessions ls \
+         WHERE ls.song_id = {song}.id AND ls.user_id = {user} AND {}) AS BIGINT)",
+        recent_cutoff_sql(backend, "ls.listened_at")
+    )
+}
+
+/// Which recent statistic [`recent_stats_map`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecentStat {
+    Plays,
+    ListeningSeconds,
+}
+
+impl RecentStat {
+    /// The sort field name clients send for this statistic.
+    pub fn from_sort_field(field: &str) -> Option<Self> {
+        match field {
+            "recentPlays" => Some(Self::Plays),
+            "recentListeningTime" => Some(Self::ListeningSeconds),
+            _ => None,
+        }
+    }
+
+    pub fn sql(self, backend: sea_orm::DbBackend, song: &str, user: &str) -> String {
+        match self {
+            Self::Plays => recent_play_count_sql(backend, song, user),
+            Self::ListeningSeconds => recent_listening_seconds_sql(backend, song, user),
+        }
+    }
+}
+
+/// A recent statistic per song id, for in-memory sorts (e.g. playlist queues).
+pub async fn recent_stats_map(
+    database: &Database,
+    user_id: i64,
+    song_ids: &[String],
+    stat: RecentStat,
+) -> Result<HashMap<String, i64>> {
+    if song_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut map = HashMap::new();
+    for chunk in song_ids.chunks(500) {
+        let rows = entity::songs::Entity::find()
+            .select_only()
+            .column(entity::songs::Column::Id)
+            .column_as(
+                Expr::cust(stat.sql(database.sea_backend(), "songs", &user_id.to_string())),
+                "value",
+            )
+            .filter(entity::songs::Column::Id.is_in(chunk.iter().cloned()))
+            .into_tuple::<(String, i64)>()
+            .all(database.conn())
+            .await?;
+        map.extend(rows);
+    }
+    Ok(map)
+}
+
 /// Listening seconds per song, for the songs `user_id` has listened to.
 pub async fn song_listening_seconds_map(
     database: &Database,

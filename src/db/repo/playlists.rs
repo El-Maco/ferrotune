@@ -853,6 +853,12 @@ pub enum PlaylistEntrySort {
     ListeningTime {
         user_id: i64,
     },
+    /// By the viewer's plays or listening time within the last
+    /// [`crate::db::repo::listening::RECENT_STATS_DAYS`] days.
+    Recent {
+        user_id: i64,
+        stat: crate::db::repo::listening::RecentStat,
+    },
     /// By the viewer's like count.
     Likes {
         user_id: i64,
@@ -1066,6 +1072,10 @@ fn order_playlist_entry_query(
                 "songs",
                 &user_id.to_string(),
             )),
+            order,
+        ),
+        PlaylistEntrySort::Recent { user_id, stat } => query.order_by(
+            Expr::cust(stat.sql(database.sea_backend(), "songs", &user_id.to_string())),
             order,
         ),
         PlaylistEntrySort::Likes { user_id } => query.order_by(

@@ -41,6 +41,8 @@ val SMART_PLAYLIST_SORT_OPTIONS = listOf(
     SmartPlaylistSortOption("playCount", "Play Count"),
     SmartPlaylistSortOption("playStarts", "Play Starts"),
     SmartPlaylistSortOption("listeningTime", "Listening Time"),
+    SmartPlaylistSortOption("recentPlays", "Recent Plays (30 days)"),
+    SmartPlaylistSortOption("recentListeningTime", "Recent Listening Time (30 days)"),
     SmartPlaylistSortOption("likes", "Likes"),
     SmartPlaylistSortOption("dateAdded", "Date Added"),
     SmartPlaylistSortOption("lastPlayed", "Last Played"),
