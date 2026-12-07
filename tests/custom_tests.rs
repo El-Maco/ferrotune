@@ -418,3 +418,147 @@ fn test_lazy_library_queue_supports_up_next_and_edits() {
     assert_eq!(songs[1]["origin"], "source");
     assert_eq!(songs[3]["song"]["id"], s4);
 }
+
+/// Forgotten favorites queues hold every matching song, not just the first
+/// 500 the Home endpoint pages through, so shuffling covers the whole set.
+#[test]
+fn test_forgotten_favorites_queue_holds_every_match() {
+    if !fixtures_exist() {
+        eprintln!("Skipping test: fixtures not found");
+        return;
+    }
+
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+
+    // Clone the fixture songs into 1200 forgotten favorites: imported plays
+    // (no timestamp) above the default 10-play threshold.
+    const FAVORITES: i64 = 1200;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db_path.display()))
+            .await
+            .expect("test database connection");
+        let (user_id,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = ?")
+            .bind(&server.admin_user)
+            .fetch_one(&pool)
+            .await
+            .expect("admin user");
+        let (template,): (String,) = sqlx::query_as("SELECT id FROM songs LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .expect("fixture song");
+        for n in 0..FAVORITES {
+            let id = format!("forgotten-{n}");
+            sqlx::query(
+                "INSERT INTO songs (id, title, album_id, artist_id, music_folder_id, duration, \
+                 file_path, file_size, file_format) \
+                 SELECT ?, ?, album_id, artist_id, music_folder_id, duration, ?, file_size, \
+                 file_format FROM songs WHERE id = ?",
+            )
+            .bind(&id)
+            .bind(format!("Forgotten {n}"))
+            .bind(format!("forgotten/{n}.mp3"))
+            .bind(&template)
+            .execute(&pool)
+            .await
+            .expect("clone song");
+            sqlx::query(
+                "INSERT INTO scrobbles (user_id, song_id, played_at, submission, play_count) \
+                 VALUES (?, ?, NULL, 1, 20)",
+            )
+            .bind(user_id)
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .expect("imported plays");
+        }
+        pool.close().await;
+    });
+
+    let client = reqwest::blocking::Client::new();
+    let session: Value = client
+        .post(server.api_url("sessions"))
+        .basic_auth(&server.admin_user, Some(&server.admin_password))
+        .json(&json!({ "clientName": "forgotten-test", "clientId": "forgotten-owner" }))
+        .send()
+        .expect("session request")
+        .json()
+        .expect("session json");
+    let session_id = session["id"].as_str().expect("session id").to_string();
+
+    let start = |shuffle: bool| -> Value {
+        client
+            .post(server.api_url("queue/start"))
+            .basic_auth(&server.admin_user, Some(&server.admin_password))
+            .json(&json!({
+                "sessionId": session_id,
+                "sourceType": "forgottenFavorites",
+                "startIndex": 0,
+                "shuffle": shuffle,
+                "filters": { "seed": 42 },
+            }))
+            .send()
+            .expect("start queue request")
+            .json()
+            .expect("start queue json")
+    };
+    let queue_page = |offset: usize, limit: usize| -> Value {
+        client
+            .get(server.api_url(&format!(
+                "queue?sessionId={session_id}&offset={offset}&limit={limit}"
+            )))
+            .basic_auth(&server.admin_user, Some(&server.admin_password))
+            .send()
+            .expect("queue request")
+            .json()
+            .expect("queue json")
+    };
+    // Every song id in the queue, read in the endpoint's 200-row pages.
+    let distinct_song_ids = || -> std::collections::HashSet<String> {
+        (0..FAVORITES as usize)
+            .step_by(200)
+            .flat_map(|offset| {
+                queue_page(offset, 200)["window"]["songs"]
+                    .as_array()
+                    .expect("queue songs")
+                    .iter()
+                    .map(|entry| entry["song"]["id"].as_str().unwrap().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+
+    let shuffled = start(true);
+    assert_eq!(shuffled["totalCount"], FAVORITES);
+    assert_eq!(shuffled["isShuffled"], true);
+    assert_eq!(
+        distinct_song_ids().len(),
+        FAVORITES as usize,
+        "a shuffled queue reaches every forgotten favorite"
+    );
+
+    // Unshuffled, a queue this size pages through the source lazily.
+    let ordered = start(false);
+    assert_eq!(ordered["totalCount"], FAVORITES);
+    let tail = queue_page(1150, 100);
+    assert_eq!(tail["window"]["songs"].as_array().expect("tail").len(), 50);
+
+    let toggled: Value = client
+        .post(server.api_url("queue/shuffle"))
+        .basic_auth(&server.admin_user, Some(&server.admin_password))
+        .json(&json!({ "sessionId": session_id, "enabled": true }))
+        .send()
+        .expect("shuffle request")
+        .json()
+        .expect("shuffle json");
+    assert_eq!(toggled["totalCount"], FAVORITES);
+    assert_eq!(
+        distinct_song_ids().len(),
+        FAVORITES as usize,
+        "toggling shuffle on reshuffles every forgotten favorite"
+    );
+}

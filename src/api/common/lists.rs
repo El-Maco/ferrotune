@@ -872,7 +872,8 @@ pub async fn get_forgotten_favorites_song_models(
 ) -> crate::error::Result<(Vec<crate::db::models::Song>, i64, i64)> {
     use crate::db::repo::lists::ForgottenFavoriteSort;
 
-    let size = size.clamp(0, 500) as u64;
+    // Endpoints clamp their page size; queues ask for every match.
+    let size = size.max(0) as u64;
     let offset = offset.max(0) as u64;
     let actual_seed =
         seed.unwrap_or_else(|| rand::rng().random_range(0..=9_007_199_254_740_991i64));
@@ -940,8 +941,13 @@ pub async fn get_forgotten_favorites_song_models(
         .iter()
         .map(|summary| summary.song_id.clone())
         .collect::<Vec<_>>();
-    let mut songs =
-        crate::db::repo::browse::get_songs_by_ids_for_user(database, &ids, user_id).await?;
+    // Chunked so a whole-set queue stays under SQLite's bound-parameter limit.
+    let mut songs = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(5_000) {
+        songs.extend(
+            crate::db::repo::browse::get_songs_by_ids_for_user(database, chunk, user_id).await?,
+        );
+    }
     for song in &mut songs {
         if let Some((play_count, last_played)) = stats_map.get(&song.id) {
             song.play_count = (*play_count > 0).then_some(*play_count);
