@@ -470,39 +470,69 @@ pub async fn get_songs_by_album_for_user(
     album_id: &str,
     user_id: i64,
 ) -> Result<Vec<Song>> {
+    get_songs_by_albums_for_user(database, &[album_id.to_string()], user_id).await
+}
+
+/// Songs of several albums, album by album in the given order, each album in
+/// disc/track order. Queries in chunks so long album lists (album-list queues)
+/// take a few queries instead of one per album.
+pub async fn get_songs_by_albums_for_user(
+    database: &Database,
+    album_ids: &[String],
+    user_id: i64,
+) -> Result<Vec<Song>> {
+    if album_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let folder_ids = users::get_enabled_accessible_music_folder_ids(database, user_id).await?;
     if folder_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut songs = song_select(database)
-        .filter(entity::songs::Column::MarkedForDeletionAt.is_null())
-        .filter(entity::songs::Column::AlbumId.eq(album_id))
-        .filter(entity::songs::Column::MusicFolderId.is_in(folder_ids.iter().copied()))
-        .order_by_asc(entity::songs::Column::DiscNumber)
-        .order_by_asc(entity::songs::Column::TrackNumber)
-        .order_by(
-            case_insensitive_order(database.sea_backend(), entity::songs::Column::Title),
-            Order::Asc,
-        )
-        .order_by_asc(entity::songs::Column::Title)
-        .into_model::<Song>()
-        .all(database.conn())
-        .await?;
+    let mut by_album: HashMap<String, Vec<Song>> = HashMap::new();
+    for chunk in album_ids.chunks(ID_CHUNK) {
+        let rows = song_select(database)
+            .filter(entity::songs::Column::MarkedForDeletionAt.is_null())
+            .filter(entity::songs::Column::AlbumId.is_in(chunk.iter().cloned()))
+            .filter(entity::songs::Column::MusicFolderId.is_in(folder_ids.iter().copied()))
+            .order_by_asc(entity::songs::Column::DiscNumber)
+            .order_by_asc(entity::songs::Column::TrackNumber)
+            .order_by(
+                case_insensitive_order(database.sea_backend(), entity::songs::Column::Title),
+                Order::Asc,
+            )
+            .order_by_asc(entity::songs::Column::Title)
+            .into_model::<Song>()
+            .all(database.conn())
+            .await?;
+        for song in rows {
+            if let Some(album_id) = song.album_id.clone() {
+                by_album.entry(album_id).or_default().push(song);
+            }
+        }
+    }
+    let mut songs: Vec<Song> = album_ids
+        .iter()
+        .filter_map(|album_id| by_album.remove(album_id))
+        .flatten()
+        .collect();
 
-    let song_ids = songs.iter().map(|song| song.id.clone()).collect::<Vec<_>>();
-    let stats = scrobbles::fetch_song_play_stats_rows(
-        database,
-        None,
-        &song_ids,
-        PlayStatsAggregation::SumPlayCount,
-    )
-    .await?;
-    let play_starts =
-        crate::db::repo::listening::fetch_song_play_starts_rows(database, None, &song_ids).await?;
-    apply_song_play_stats(&mut songs, stats, play_starts);
-    crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut songs).await?;
-    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut songs).await?;
+    for chunk in songs.chunks_mut(ID_CHUNK) {
+        let song_ids = chunk.iter().map(|song| song.id.clone()).collect::<Vec<_>>();
+        let stats = scrobbles::fetch_song_play_stats_rows(
+            database,
+            None,
+            &song_ids,
+            PlayStatsAggregation::SumPlayCount,
+        )
+        .await?;
+        let play_starts =
+            crate::db::repo::listening::fetch_song_play_starts_rows(database, None, &song_ids)
+                .await?;
+        apply_song_play_stats(chunk, stats, play_starts);
+        crate::db::repo::song_likes::attach_song_likes(database, user_id, chunk).await?;
+        crate::db::repo::listening::attach_song_listening_time(database, user_id, chunk).await?;
+    }
 
     Ok(songs)
 }
@@ -904,7 +934,24 @@ pub async fn get_song_by_id(database: &Database, id: &str) -> Result<Option<Song
         .map_err(Into::into)
 }
 
+/// Bound parameters per `IN (...)` list: well under SQLite's limit of 32766,
+/// so queue-sized id lists are fetched in a few queries.
+const ID_CHUNK: usize = 5_000;
+
+/// Songs for `ids` in the given order (missing or inaccessible ids skipped).
 pub async fn get_songs_by_ids_for_user(
+    database: &Database,
+    ids: &[String],
+    user_id: i64,
+) -> Result<Vec<Song>> {
+    let mut songs = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(ID_CHUNK) {
+        songs.extend(songs_by_ids_chunk(database, chunk, user_id).await?);
+    }
+    Ok(songs)
+}
+
+async fn songs_by_ids_chunk(
     database: &Database,
     ids: &[String],
     user_id: i64,

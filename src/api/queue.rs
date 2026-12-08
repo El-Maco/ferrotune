@@ -2578,11 +2578,16 @@ async fn materialize_history_songs(
     sort_field: Option<&str>,
     sort_dir: Option<&str>,
 ) -> FerrotuneApiResult<Vec<crate::db::models::Song>> {
-    let aggregates =
-        crate::db::repo::history::list_recent_song_aggregates(database.conn(), user_id, 500, 0)
-            .await?;
+    // The whole history, like the History view lists it.
+    let aggregates = crate::db::repo::history::list_recent_song_aggregates(
+        database.conn(),
+        user_id,
+        MAX_QUEUE_SIZE as i64,
+        0,
+    )
+    .await?;
     let ids: Vec<String> = aggregates.iter().map(|a| a.song_id.clone()).collect();
-    let rows = crate::db::repo::history::fetch_songs_by_ids(database.conn(), &ids).await?;
+    let rows = repo::browse::get_songs_by_ids_for_user(database, &ids, user_id).await?;
     let mut by_id: std::collections::HashMap<String, crate::db::models::Song> =
         rows.into_iter().map(|s| (s.id.clone(), s)).collect();
     let songs: Vec<crate::db::models::Song> = aggregates
@@ -2640,38 +2645,47 @@ async fn materialize_album_list_queue_songs(
             .and_then(|f| f.get("since"))
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let seed = filters.and_then(|f| f.get("seed")).and_then(|v| v.as_i64());
-        let result = crate::api::common::lists::get_album_list_logic(
-            database,
-            user_id,
-            list_type,
-            500,
-            0,
-            None,
-            None,
-            None,
-            None,
-            since,
-            seed,
-            text_filter,
-            sort_field,
-            sort_dir,
-        )
-        .await?;
-        result.albums.into_iter().map(|a| a.id).collect()
+        let mut seed = filters.and_then(|f| f.get("seed")).and_then(|v| v.as_i64());
+        // The list endpoint pages 500 albums at a time; read pages until the
+        // list ends or its albums fill a queue.
+        const ALBUM_PAGE: i64 = 500;
+        let mut ids = Vec::new();
+        let mut song_total = 0i64;
+        loop {
+            let page = crate::api::common::lists::get_album_list_logic(
+                database,
+                user_id,
+                list_type.clone(),
+                ALBUM_PAGE,
+                ids.len() as i64,
+                None,
+                None,
+                None,
+                None,
+                since.clone(),
+                seed,
+                text_filter,
+                sort_field,
+                sort_dir,
+            )
+            .await?;
+            // A random list must keep the seed its first page drew.
+            seed = seed.or(page.seed);
+            let page_len = page.albums.len() as i64;
+            for album in page.albums {
+                song_total += album.song_count;
+                ids.push(album.id);
+            }
+            if page_len < ALBUM_PAGE || song_total >= MAX_QUEUE_SIZE as i64 {
+                break;
+            }
+        }
+        ids
     };
 
-    // Fetch songs for each album, capping total at 1000
-    let mut songs = Vec::new();
-    for album_id in &album_ids {
-        if songs.len() >= 1000 {
-            break;
-        }
-        let album_songs =
-            repo::browse::get_songs_by_album_for_user(database, album_id, user_id).await?;
-        songs.extend(album_songs);
-    }
-    songs.truncate(1000);
+    let mut songs =
+        repo::browse::get_songs_by_albums_for_user(database, &album_ids, user_id).await?;
+    songs.truncate(MAX_QUEUE_SIZE);
     Ok(songs)
 }
 
@@ -2760,12 +2774,11 @@ async fn materialize_most_played_recently_queue_songs(
         .and_then(|f| f.get("since"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
-    let result = crate::api::common::lists::get_most_played_recently_logic(
+    let (songs, _) = crate::api::common::lists::get_most_played_recently_song_models(
         database,
         user_id,
-        1000,
+        MAX_QUEUE_SIZE as i64,
         0,
-        None,
         since,
         crate::api::common::lists::ListViewOptions {
             filter: text_filter,
@@ -2774,9 +2787,7 @@ async fn materialize_most_played_recently_queue_songs(
         },
     )
     .await?;
-
-    let song_ids: Vec<String> = result.songs.iter().map(|s| s.id.clone()).collect();
-    Ok(repo::browse::get_songs_by_ids_for_user(database, &song_ids, user_id).await?)
+    Ok(songs)
 }
 
 async fn materialize_most_liked_queue_songs(
@@ -2789,7 +2800,7 @@ async fn materialize_most_liked_queue_songs(
     let (songs, _) = crate::api::common::lists::get_most_liked_song_models(
         database,
         user_id,
-        1000,
+        MAX_QUEUE_SIZE as i64,
         0,
         crate::api::common::lists::ListViewOptions {
             filter: text_filter,

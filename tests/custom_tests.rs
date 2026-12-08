@@ -419,10 +419,11 @@ fn test_lazy_library_queue_supports_up_next_and_edits() {
     assert_eq!(songs[3]["song"]["id"], s4);
 }
 
-/// Forgotten favorites queues hold every matching song, not just the first
-/// 500 the Home endpoint pages through, so shuffling covers the whole set.
+/// List sources (forgotten favorites, history, most played, album lists)
+/// queue every song their views list, not the first page the Home endpoints
+/// show, so shuffling covers the whole set.
 #[test]
-fn test_forgotten_favorites_queue_holds_every_match() {
+fn test_large_list_sources_fill_whole_queues() {
     if !fixtures_exist() {
         eprintln!("Skipping test: fixtures not found");
         return;
@@ -431,9 +432,11 @@ fn test_forgotten_favorites_queue_holds_every_match() {
     let server = TestServer::new().expect("Failed to start test server");
     server.scan_library().expect("Initial scan failed");
 
-    // Clone the fixture songs into 1200 forgotten favorites: imported plays
-    // (no timestamp) above the default 10-play threshold.
-    const FAVORITES: i64 = 1200;
+    // 1200 songs on 600 two-track albums (past the old 500-album and
+    // 1000-song caps), each played 20 times 200 days ago: history, most
+    // played and, past the default 90-day/10-play thresholds, forgotten
+    // favorites.
+    const SONGS: i64 = 1200;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -451,30 +454,45 @@ fn test_forgotten_favorites_queue_holds_every_match() {
             .fetch_one(&pool)
             .await
             .expect("fixture song");
-        for n in 0..FAVORITES {
-            let id = format!("forgotten-{n}");
+        for album in 0..SONGS / 2 {
+            let album_id = format!("bulk-album-{album}");
             sqlx::query(
-                "INSERT INTO songs (id, title, album_id, artist_id, music_folder_id, duration, \
-                 file_path, file_size, file_format) \
-                 SELECT ?, ?, album_id, artist_id, music_folder_id, duration, ?, file_size, \
-                 file_format FROM songs WHERE id = ?",
+                "INSERT INTO albums (id, name, artist_id, song_count) \
+                 SELECT ?, ?, artist_id, 2 FROM songs WHERE id = ?",
             )
-            .bind(&id)
-            .bind(format!("Forgotten {n}"))
-            .bind(format!("forgotten/{n}.mp3"))
+            .bind(&album_id)
+            .bind(format!("Bulk Album {album:04}"))
             .bind(&template)
             .execute(&pool)
             .await
-            .expect("clone song");
-            sqlx::query(
-                "INSERT INTO scrobbles (user_id, song_id, played_at, submission, play_count) \
-                 VALUES (?, ?, NULL, 1, 20)",
-            )
-            .bind(user_id)
-            .bind(&id)
-            .execute(&pool)
-            .await
-            .expect("imported plays");
+            .expect("bulk album");
+            for track in 0..2 {
+                let id = format!("bulk-{album}-{track}");
+                sqlx::query(
+                    "INSERT INTO songs (id, title, album_id, artist_id, music_folder_id, \
+                     track_number, duration, file_path, file_size, file_format) \
+                     SELECT ?, ?, ?, artist_id, music_folder_id, ?, duration, ?, file_size, \
+                     file_format FROM songs WHERE id = ?",
+                )
+                .bind(&id)
+                .bind(format!("Bulk {album} {track}"))
+                .bind(&album_id)
+                .bind(track + 1)
+                .bind(format!("bulk/{album}/{track}.mp3"))
+                .bind(&template)
+                .execute(&pool)
+                .await
+                .expect("bulk song");
+                sqlx::query(
+                    "INSERT INTO scrobbles (user_id, song_id, played_at, submission, play_count) \
+                     VALUES (?, ?, datetime('now', '-200 days'), 1, 20)",
+                )
+                .bind(user_id)
+                .bind(&id)
+                .execute(&pool)
+                .await
+                .expect("plays");
+            }
         }
         pool.close().await;
     });
@@ -483,30 +501,32 @@ fn test_forgotten_favorites_queue_holds_every_match() {
     let session: Value = client
         .post(server.api_url("sessions"))
         .basic_auth(&server.admin_user, Some(&server.admin_password))
-        .json(&json!({ "clientName": "forgotten-test", "clientId": "forgotten-owner" }))
+        .json(&json!({ "clientName": "large-queue-test", "clientId": "large-owner" }))
         .send()
         .expect("session request")
         .json()
         .expect("session json");
     let session_id = session["id"].as_str().expect("session id").to_string();
 
-    let start = |shuffle: bool| -> Value {
-        client
+    let start = |source: Value, shuffle: bool| -> Value {
+        let mut request = source;
+        request["sessionId"] = json!(session_id);
+        request["startIndex"] = json!(0);
+        request["shuffle"] = json!(shuffle);
+        let response = client
             .post(server.api_url("queue/start"))
             .basic_auth(&server.admin_user, Some(&server.admin_password))
-            .json(&json!({
-                "sessionId": session_id,
-                "sourceType": "forgottenFavorites",
-                "startIndex": 0,
-                "shuffle": shuffle,
-                "filters": { "seed": 42 },
-            }))
+            .json(&request)
             .send()
-            .expect("start queue request")
-            .json()
-            .expect("start queue json")
+            .expect("start queue request");
+        assert!(
+            response.status().is_success(),
+            "{request}: {:?}",
+            response.text()
+        );
+        response.json().expect("start queue json")
     };
-    let queue_page = |offset: usize, limit: usize| -> Value {
+    let queue_page = |offset: i64, limit: i64| -> Value {
         client
             .get(server.api_url(&format!(
                 "queue?sessionId={session_id}&offset={offset}&limit={limit}"
@@ -518,8 +538,8 @@ fn test_forgotten_favorites_queue_holds_every_match() {
             .expect("queue json")
     };
     // Every song id in the queue, read in the endpoint's 200-row pages.
-    let distinct_song_ids = || -> std::collections::HashSet<String> {
-        (0..FAVORITES as usize)
+    let distinct_song_ids = |total: i64| -> std::collections::HashSet<String> {
+        (0..total)
             .step_by(200)
             .flat_map(|offset| {
                 queue_page(offset, 200)["window"]["songs"]
@@ -532,18 +552,46 @@ fn test_forgotten_favorites_queue_holds_every_match() {
             .collect()
     };
 
-    let shuffled = start(true);
-    assert_eq!(shuffled["totalCount"], FAVORITES);
-    assert_eq!(shuffled["isShuffled"], true);
+    for source in [
+        json!({ "sourceType": "history" }),
+        json!({ "sourceType": "mostPlayedRecently" }),
+    ] {
+        let queue = start(source.clone(), true);
+        assert_eq!(queue["totalCount"], SONGS, "{source}");
+        assert_eq!(distinct_song_ids(SONGS).len(), SONGS as usize, "{source}");
+    }
+
+    let albums = start(
+        json!({ "sourceType": "albumList", "sourceId": "alphabeticalByName" }),
+        false,
+    );
+    let album_total = albums["totalCount"].as_i64().expect("album list total");
+    assert!(album_total >= SONGS, "every album's songs: {album_total}");
+    let first_bulk = queue_page(0, 200)["window"]["songs"]
+        .as_array()
+        .expect("songs")
+        .iter()
+        .map(|entry| entry["song"]["id"].as_str().unwrap().to_string())
+        .find(|id| id.starts_with("bulk-"))
+        .expect("bulk songs in the first page");
     assert_eq!(
-        distinct_song_ids().len(),
-        FAVORITES as usize,
-        "a shuffled queue reaches every forgotten favorite"
+        first_bulk, "bulk-0-0",
+        "albums in list order, tracks in order"
     );
 
+    let shuffled = start(
+        json!({ "sourceType": "forgottenFavorites", "filters": { "seed": 42 } }),
+        true,
+    );
+    assert_eq!(shuffled["totalCount"], SONGS);
+    assert_eq!(distinct_song_ids(SONGS).len(), SONGS as usize);
+
     // Unshuffled, a queue this size pages through the source lazily.
-    let ordered = start(false);
-    assert_eq!(ordered["totalCount"], FAVORITES);
+    let ordered = start(
+        json!({ "sourceType": "forgottenFavorites", "filters": { "seed": 42 } }),
+        false,
+    );
+    assert_eq!(ordered["totalCount"], SONGS);
     let tail = queue_page(1150, 100);
     assert_eq!(tail["window"]["songs"].as_array().expect("tail").len(), 50);
 
@@ -555,10 +603,10 @@ fn test_forgotten_favorites_queue_holds_every_match() {
         .expect("shuffle request")
         .json()
         .expect("shuffle json");
-    assert_eq!(toggled["totalCount"], FAVORITES);
+    assert_eq!(toggled["totalCount"], SONGS);
     assert_eq!(
-        distinct_song_ids().len(),
-        FAVORITES as usize,
-        "toggling shuffle on reshuffles every forgotten favorite"
+        distinct_song_ids(SONGS).len(),
+        SONGS as usize,
+        "toggling shuffle on reshuffles every song"
     );
 }

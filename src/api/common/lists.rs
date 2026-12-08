@@ -551,7 +551,69 @@ pub async fn get_most_played_recently_logic(
     since: Option<String>,
     view_options: ListViewOptions<'_>,
 ) -> crate::error::Result<MostPlayedRecentlyResult> {
-    let size = size.min(1000);
+    let (mut songs, total) = get_most_played_recently_song_models(
+        database,
+        user_id,
+        size.min(1000),
+        offset,
+        since,
+        view_options,
+    )
+    .await?;
+
+    let visible_song_ids: Vec<String> = songs.iter().map(|song| song.id.clone()).collect();
+    let starred_map = get_starred_map(database, user_id, ItemType::Song, &visible_song_ids).await?;
+    let ratings_map = get_ratings_map(database, user_id, ItemType::Song, &visible_song_ids).await?;
+    let thumbnails = if let Some(thumb_size) = inline_image_size {
+        let song_album_pairs: Vec<(String, Option<String>)> = songs
+            .iter()
+            .map(|song| (song.id.clone(), song.album_id.clone()))
+            .collect();
+        get_song_thumbnails_base64(database, &song_album_pairs, thumb_size).await
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    let responses = songs
+        .drain(..)
+        .map(|song| {
+            let play_stats = SongPlayStats {
+                play_count: song.play_count,
+                last_played: song.last_played.map(format_datetime_iso_ms),
+            };
+            let starred = starred_map.get(&song.id).cloned();
+            let user_rating = ratings_map.get(&song.id).copied();
+            let cover_art_data = thumbnails.get(&song.id).cloned();
+            song_to_response_with_stats(
+                song,
+                None,
+                starred,
+                user_rating,
+                Some(play_stats),
+                None,
+                cover_art_data,
+            )
+        })
+        .collect();
+
+    Ok(MostPlayedRecentlyResult {
+        songs: responses,
+        total,
+    })
+}
+
+/// The most played songs since `since` (all time without it), most plays
+/// first, with their play counts; the endpoint clamps `size`, queues ask for
+/// every song. Returns the page and the filtered total.
+pub async fn get_most_played_recently_song_models(
+    database: &crate::db::Database,
+    user_id: i64,
+    size: i64,
+    offset: i64,
+    since: Option<String>,
+    view_options: ListViewOptions<'_>,
+) -> crate::error::Result<(Vec<crate::db::models::Song>, i64)> {
+    let size = size.max(0);
     let since_dt: Option<DateTime<Utc>> = since
         .as_deref()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
@@ -577,10 +639,7 @@ pub async fn get_most_played_recently_logic(
     .await?;
 
     if aggregates.is_empty() {
-        return Ok(MostPlayedRecentlyResult {
-            songs: Vec::new(),
-            total: if should_post_process { 0 } else { total },
-        });
+        return Ok((Vec::new(), if should_post_process { 0 } else { total }));
     }
 
     let song_ids: Vec<String> = aggregates.iter().map(|row| row.song_id.clone()).collect();
@@ -628,48 +687,7 @@ pub async fn get_most_played_recently_logic(
             .collect();
     }
 
-    let visible_song_ids: Vec<String> = songs.iter().map(|song| song.id.clone()).collect();
-    let starred_map = get_starred_map(database, user_id, ItemType::Song, &visible_song_ids).await?;
-    let ratings_map = get_ratings_map(database, user_id, ItemType::Song, &visible_song_ids).await?;
-    let thumbnails = if let Some(thumb_size) = inline_image_size {
-        let song_album_pairs: Vec<(String, Option<String>)> = songs
-            .iter()
-            .map(|song| (song.id.clone(), song.album_id.clone()))
-            .collect();
-        get_song_thumbnails_base64(database, &song_album_pairs, thumb_size).await
-    } else {
-        std::collections::HashMap::new()
-    };
-
-    let responses = songs
-        .drain(..)
-        .map(|song| {
-            let aggregate = aggregate_map.get(&song.id);
-            let play_stats = SongPlayStats {
-                play_count: aggregate.map(|row| row.play_count),
-                last_played: aggregate
-                    .and_then(|row| row.last_played)
-                    .map(format_datetime_iso_ms),
-            };
-            let starred = starred_map.get(&song.id).cloned();
-            let user_rating = ratings_map.get(&song.id).copied();
-            let cover_art_data = thumbnails.get(&song.id).cloned();
-            song_to_response_with_stats(
-                song,
-                None,
-                starred,
-                user_rating,
-                Some(play_stats),
-                None,
-                cover_art_data,
-            )
-        })
-        .collect();
-
-    Ok(MostPlayedRecentlyResult {
-        songs: responses,
-        total: filtered_total,
-    })
+    Ok((songs, filtered_total))
 }
 
 pub struct MostLikedResult {
@@ -948,13 +966,8 @@ pub async fn get_forgotten_favorites_song_models(
         .iter()
         .map(|summary| summary.song_id.clone())
         .collect::<Vec<_>>();
-    // Chunked so a whole-set queue stays under SQLite's bound-parameter limit.
-    let mut songs = Vec::with_capacity(ids.len());
-    for chunk in ids.chunks(5_000) {
-        songs.extend(
-            crate::db::repo::browse::get_songs_by_ids_for_user(database, chunk, user_id).await?,
-        );
-    }
+    let mut songs =
+        crate::db::repo::browse::get_songs_by_ids_for_user(database, &ids, user_id).await?;
     for song in &mut songs {
         if let Some((play_count, last_played)) = stats_map.get(&song.id) {
             song.play_count = (*play_count > 0).then_some(*play_count);
