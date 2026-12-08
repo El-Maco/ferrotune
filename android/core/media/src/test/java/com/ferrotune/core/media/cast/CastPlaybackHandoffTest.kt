@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -27,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CastPlaybackHandoffTest {
@@ -39,6 +42,10 @@ class CastPlaybackHandoffTest {
     private class FakePlayback(initial: PlaybackState, val queue: FakeQueue) : CastHandoffPlayback {
         override val state = MutableStateFlow(initial)
         val events = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 16)
+
+        /** Emitting drops the receiver's session stream (the handoff reconnects). */
+        val drops = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        var streamConnects = 0
         var paused = false
         var resyncs = 0
         var streamClientId: String? = null
@@ -69,8 +76,12 @@ class CastPlaybackHandoffTest {
 
         override fun sessionEvents(clientId: String, clientName: String, keepAliveSecs: Long): Flow<ReceiverStreamEvent> = flow {
             streamClientId = clientId
+            streamConnects++
             emit(ReceiverStreamEvent.Connected)
-            events.collect { emit(ReceiverStreamEvent.Event(it)) }
+            merge(
+                events.map { ReceiverStreamEvent.Event(it) },
+                drops.map { throw IOException("stream dropped") },
+            ).collect { emit(it) }
         }
 
         override suspend fun resyncFromServer() {
@@ -83,18 +94,28 @@ class CastPlaybackHandoffTest {
         val heartbeats = mutableListOf<SessionHeartbeatRequest>()
         val positions = mutableListOf<UpdateQueuePositionRequest>()
 
+        /** The phone is offline: every call fails. */
+        var offline = false
+
+        private fun checkOnline() {
+            if (offline) throw IOException("offline")
+        }
+
         override suspend fun updateQueuePosition(request: UpdateQueuePositionRequest): QueueSuccessResponse {
+            checkOnline()
             positions += request
             queue.currentIndex = request.currentIndex
             return QueueSuccessResponse(success = true, newIndex = request.currentIndex.toLong())
         }
 
         override suspend fun sessionCommand(sessionId: String, request: SessionCommandRequest): SessionSuccessResponse {
+            checkOnline()
             commands += request
             return SessionSuccessResponse(success = true)
         }
 
         override suspend fun sessionHeartbeat(sessionId: String, request: SessionHeartbeatRequest): SessionSuccessResponse {
+            checkOnline()
             heartbeats += request
             return SessionSuccessResponse(success = true)
         }
@@ -251,6 +272,91 @@ class CastPlaybackHandoffTest {
             assertEquals(4, harness.api.heartbeats.size)
             assertEquals(13, harness.api.positions.last().currentIndex)
             assertTrue(harness.api.heartbeats.all { it.clientId == receiver })
+        }
+    }
+
+    /** The phone goes offline while the receiver plays on from item [from] to item [to]. */
+    private fun TestScope.outage(harness: Harness, from: Int, to: Int, isPlaying: Boolean = true) {
+        harness.cast.playItem(from)
+        runCurrent()
+        harness.api.offline = true
+        harness.playback.drops.tryEmit(Unit)
+        runCurrent()
+        for (index in from + 1..to) {
+            harness.cast.playItem(index, isPlaying = isPlaying || index < to)
+            runCurrent()
+        }
+        harness.api.offline = false
+        advanceTimeBy(5_001)
+        assertEquals(2, harness.playback.streamConnects)
+    }
+
+    @Test
+    fun `after an outage the server learns where the receiver is before its queue is synced`() = runTest {
+        casting { harness ->
+            outage(harness, from = 10, to = 12)
+            assertEquals(12, harness.api.positions.last().currentIndex)
+
+            // The server's snapshot on reconnect: the receiver still owns it.
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = receiver, ownerClientName = CAST_CLIENT_NAME, resumePlayback = false, positionMs = null))
+            runCurrent()
+
+            assertEquals(14, harness.api.positions.last().currentIndex)
+            assertEquals(14, harness.api.heartbeats.last().currentIndex)
+            assertEquals(1, harness.cast.loads.size)
+            assertEquals("s14", harness.cast.replacements.last().second.songId)
+        }
+    }
+
+    @Test
+    fun `a session the server let go during an outage is reclaimed, even while paused`() = runTest {
+        casting { harness ->
+            outage(harness, from = 10, to = 12, isPlaying = false)
+
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = null, ownerClientName = null, resumePlayback = false, positionMs = null))
+            runCurrent()
+
+            val reclaim = harness.api.commands.last()
+            assertEquals(2, harness.api.commands.size)
+            assertEquals(receiver, reclaim.clientId)
+            assertEquals(14, harness.api.positions.last().currentIndex)
+            assertFalse(harness.api.heartbeats.last().isPlaying)
+            assertEquals(1, harness.cast.loads.size)
+            assertFalse(harness.cast.ended)
+        }
+    }
+
+    @Test
+    fun `a device that took over during an outage still ends the Cast session`() = runTest {
+        casting { harness ->
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = receiver, ownerClientName = CAST_CLIENT_NAME, resumePlayback = false, positionMs = null))
+            runCurrent()
+            outage(harness, from = 10, to = 11)
+
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = "web-tab", ownerClientName = "ferrotune-web", resumePlayback = false, positionMs = null))
+            runCurrent()
+
+            assertTrue(harness.cast.ended)
+            assertEquals(1, harness.api.commands.size)
+        }
+    }
+
+    @Test
+    fun `a failed report is sent again on the next status change`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10)
+            runCurrent()
+            val beats = harness.api.heartbeats.size
+            harness.api.offline = true
+            harness.cast.playItem(11)
+            runCurrent()
+            harness.api.offline = false
+
+            harness.cast.playItem(11, positionMs = 1_000)
+            runCurrent()
+
+            assertEquals(beats + 1, harness.api.heartbeats.size)
+            assertEquals(13, harness.api.positions.last().currentIndex)
         }
     }
 

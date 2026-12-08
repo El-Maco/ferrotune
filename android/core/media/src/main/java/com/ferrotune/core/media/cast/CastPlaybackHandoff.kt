@@ -256,6 +256,13 @@ class CastPlaybackHandoff internal constructor(
         private var lastClaimAtMs: Long? = null
         private var streamConnectedBefore = false
 
+        /**
+         * The stream reconnected: the server may have missed reports and
+         * cleared ownership meanwhile. Handled on the ownership snapshot the
+         * server sends first on every connect.
+         */
+        private var catchUpPending = false
+
         /** The last status reported to the server, and when. */
         private var reported: CastMediaStatus? = null
         private var reportedAtMs = 0L
@@ -303,7 +310,7 @@ class CastPlaybackHandoff internal constructor(
         private fun onStreamConnected() {
             log("info", "cast_stream_connected", "Receiver session stream connected", emptyMap())
             // Events may have been missed while the stream was down.
-            if (streamConnectedBefore) launchQueueOp("stream reconnected") { syncReceiver("stream reconnected") }
+            if (streamConnectedBefore) catchUpPending = true
             streamConnectedBefore = true
         }
 
@@ -320,8 +327,19 @@ class CastPlaybackHandoff internal constructor(
         }
 
         private suspend fun onOwnerChanged(ownerClientId: String?) {
+            val catchUp = catchUpPending
+            catchUpPending = false
             when {
-                ownerClientId == receiverId -> owned = true
+                ownerClientId == receiverId -> {
+                    owned = true
+                    if (catchUp) launchQueueOp("stream reconnected") { catchUp(reclaim = false) }
+                }
+                ownerClientId == null && owned && catchUp -> {
+                    // The server let the session go while the phone was offline
+                    // (the receiver's stream closed); nobody else took it.
+                    owned = false
+                    launchQueueOp("stream reconnected") { catchUp(reclaim = true) }
+                }
                 ownerClientId != null && owned -> {
                     // Another device (or this phone, from the clients menu)
                     // took playback over: the receiver stops, like on the web.
@@ -334,8 +352,27 @@ class CastPlaybackHandoff internal constructor(
                     // Cleared (idle owner) or never ours: reclaim once the receiver plays.
                     owned = false
                     ensureOwned(cast.status.value)
+                    if (catchUp) launchQueueOp("stream reconnected") { syncReceiver("stream reconnected") }
                 }
             }
+        }
+
+        /**
+         * After the phone was offline: tells the server where the receiver
+         * is first (it kept playing; the reports in between were lost), then
+         * brings the receiver's queue in line with edits made meanwhile.
+         * Syncing first would reload the receiver at the server's stale entry.
+         */
+        private suspend fun catchUp(reclaim: Boolean) {
+            val status = cast.status.value
+            if (status.songId != null) {
+                if (reclaim) claim(status.positionMs, reason = "stream reconnected without an owner")
+                if (owned) {
+                    reported = null
+                    report(status)
+                }
+            }
+            syncReceiver("stream reconnected")
         }
 
         private fun onCommand(command: SessionEvent.PlaybackCommand) {
@@ -392,10 +429,15 @@ class CastPlaybackHandoff internal constructor(
             if (!trackChanged && !playChanged && !jumped) return
             reported = status
             reportedAtMs = now
-            heartbeat(status, status.isPlaying)
+            if (!heartbeat(status, status.isPlaying)) {
+                // Offline: report again on the next status change.
+                reported = null
+                return
+            }
             val index = status.queuePosition
             if (trackChanged && index != null) {
                 val newIndex = updatePosition(index, status.positionMs)
+                if (newIndex == null) reported = null
                 if (newIndex != null && newIndex != index) {
                     // The server placed the entry elsewhere (up next moved):
                     // relabel the receiver's queue.
@@ -573,7 +615,8 @@ class CastPlaybackHandoff internal constructor(
         runCatching { playback.resyncFromServer() }
     }
 
-    private suspend fun sendHeartbeat(sessionId: String, clientId: String, status: CastMediaStatus, isPlaying: Boolean) {
+    /** Returns whether the server took the heartbeat. */
+    private suspend fun sendHeartbeat(sessionId: String, clientId: String, status: CastMediaStatus, isPlaying: Boolean): Boolean {
         val result = runCatching {
             apiCall {
                 apiProvider.requireApi().sessionHeartbeat(
@@ -595,6 +638,7 @@ class CastPlaybackHandoff internal constructor(
             if (it is CancellationException) throw it
             log("warn", "cast_heartbeat_failed", "Receiver heartbeat failed", mapOf("error" to it.toString()))
         }
+        return result.isSuccess
     }
 
     /** Moves the server's current entry as the receiver; returns the server's index for it. */
