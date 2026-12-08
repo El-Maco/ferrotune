@@ -1,6 +1,12 @@
 package com.ferrotune.feature.home.ui
 
-import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.ferrotune.core.designsystem.components.MediaActionSheet
+import com.ferrotune.core.designsystem.components.SortSheetSection
+import com.ferrotune.core.network.SORT_ASC
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import com.ferrotune.core.actions.SongColumnsSheet
@@ -93,17 +99,19 @@ fun HomeSectionDetailScreen(
     val columns = (LocalWindowInfo.current.containerDpSize.width / 128.dp).toInt().coerceAtLeast(3)
     val style = sectionStyle(section?.kind ?: HomeSectionKind.CONTINUE_LISTENING)
     val itemCount = state.songs.size + state.albums.size + state.entries.size
+    val sortSpec = section?.let(::homeSectionSort)
+    var menuOpen by remember { mutableStateOf(false) }
 
     val actionBar: @Composable () -> Unit = {
         DetailActionBar(
             onPlayAll = { viewModel.playAll(shuffle = false) },
             onShuffle = { viewModel.playAll(shuffle = true) },
             playEnabled = itemCount > 0,
-            actions = if (state.songs.isNotEmpty()) {
+            actions = if (state.songs.isNotEmpty() || sortSpec != null) {
                 {
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = songColumns::openPicker) {
-                        Icon(Icons.Filled.ViewColumn, contentDescription = "Columns")
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreHoriz, contentDescription = "View options")
                     }
                 }
             } else {
@@ -192,6 +200,24 @@ fun HomeSectionDetailScreen(
         PinnedActionBar(visible = actionBarPinned) { actionBar() }
     }
 
+    MediaActionSheet(
+        expanded = menuOpen,
+        onDismiss = { menuOpen = false },
+        actions = emptyList(),
+        extraContent = {
+            if (state.songs.isNotEmpty()) SongColumnsMenuRow(songColumns)
+            val sort = state.sort
+            if (sortSpec != null && sort != null) {
+                SortSheetSection(
+                    options = sortSpec.options,
+                    selectedKey = sort.field,
+                    ascending = sort.direction == SORT_ASC,
+                    onSelect = viewModel::selectSort,
+                    onToggleDirection = { viewModel.selectSort(sort.field) },
+                )
+            }
+        },
+    )
     SongColumnsSheet(songColumns)
     SongMenuSheet(
         state = songMenu,

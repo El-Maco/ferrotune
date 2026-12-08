@@ -1,5 +1,9 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.sortHasDirection
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.network.SORT_PREFERENCES_TIMEOUT_MS
 import com.ferrotune.core.network.waitFor
 import androidx.lifecycle.SavedStateHandle
@@ -21,7 +25,7 @@ import com.ferrotune.core.network.ViewSortKey
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.feature.library.data.LIBRARY_PAGE_SIZE
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -38,13 +42,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal const val DEFAULT_ALBUM_SONG_SORT = "trackNumber"
+
 data class AlbumDetailUiState(
     val album: AlbumDetail? = null,
     val serverUrl: String? = null,
     val loading: Boolean = true,
     val error: String? = null,
     val filter: String = "",
-    val sort: String = CUSTOM_SORT,
+    val sort: String = DEFAULT_ALBUM_SONG_SORT,
     val sortDir: SortDir = SortDir.ASC,
 )
 
@@ -75,7 +81,7 @@ class AlbumDetailViewModel @Inject constructor(
             Pager(PagingConfig(pageSize = LIBRARY_PAGE_SIZE)) {
                 repository.albumSongs(
                     albumId,
-                    sort = SongSort.entries.firstOrNull { it.apiValue == sort },
+                    sort = sortFieldOf<SongSortField>(sort),
                     sortDir = sortDir,
                     filter = filter.ifBlank { null },
                 )
@@ -97,13 +103,13 @@ class AlbumDetailViewModel @Inject constructor(
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
             val stored = viewSortPreferences.config(
                 ViewSortKey.ALBUM_DETAIL,
-                ViewSortConfig(CUSTOM_SORT, SortDir.ASC.apiValue),
+                ViewSortConfig(DEFAULT_ALBUM_SONG_SORT, SortDir.ASC.apiValue),
             )
             state.update {
                 it.copy(
                     sort = stored.field.takeIf { field ->
-                        DETAIL_SONG_SORT_OPTIONS.any { it.key == field }
-                    } ?: CUSTOM_SORT,
+                        SortOptions.albumSongs.any { it.key == field }
+                    } ?: DEFAULT_ALBUM_SONG_SORT,
                     sortDir = SortDir.fromApiValue(stored.direction) ?: SortDir.ASC,
                 )
             }
@@ -117,7 +123,7 @@ class AlbumDetailViewModel @Inject constructor(
     }
 
     fun selectSort(key: String) {
-        state.update { it.copy(sort = key) }
+        state.update { it.copy(sort = key, sortDir = SortDir.defaultFor(key)) }
         persistSort()
     }
 
@@ -150,7 +156,7 @@ class AlbumDetailViewModel @Inject constructor(
                         sourceName = album.name,
                         filters = queueTextFilter(current.filter),
                         sort = current.sort
-                            .takeIf { it != CUSTOM_SORT }
+                            .takeIf(::sortHasDirection)
                             ?.let { queueSort(it, current.sortDir.apiValue) },
                         startSongId = startSongId,
                         startIndex = startIndex,

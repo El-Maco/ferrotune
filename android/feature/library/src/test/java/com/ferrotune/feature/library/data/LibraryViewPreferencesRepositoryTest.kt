@@ -1,5 +1,10 @@
 package com.ferrotune.feature.library.data
 
+import com.ferrotune.core.network.generated.GenreSortField
+import com.ferrotune.core.network.generated.ArtistSortField
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.SongSortField
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.testing.FakePreferencesApi
 import com.ferrotune.core.testing.testServerPreferences
 import kotlinx.coroutines.test.runTest
@@ -15,10 +20,10 @@ class LibraryViewPreferencesRepositoryTest {
 
         repository.ensureLoaded()
 
-        assertEquals(SongSort.TITLE, repository.sort.value.songSort())
+        assertEquals(SongSortField.NAME, repository.sort.value.songSort())
         assertEquals(SortDir.ASC, repository.sort.value.songDir())
-        assertEquals(AlbumSort.NAME, repository.sort.value.albumSort())
-        assertEquals(ArtistSort.NAME, repository.sort.value.artistSort())
+        assertEquals(AlbumSortField.NAME, repository.sort.value.albumSort())
+        assertEquals(ArtistSortField.NAME, repository.sort.value.artistSort())
     }
 
     @Test
@@ -36,11 +41,11 @@ class LibraryViewPreferencesRepositoryTest {
 
         repository.ensureLoaded()
 
-        assertEquals(SongSort.PLAY_COUNT, repository.sort.value.songSort())
+        assertEquals(SongSortField.PLAY_COUNT, repository.sort.value.songSort())
         assertEquals(SortDir.DESC, repository.sort.value.songDir())
-        assertEquals(AlbumSort.YEAR, repository.sort.value.albumSort())
+        assertEquals(AlbumSortField.YEAR, repository.sort.value.albumSort())
         assertEquals(SortDir.DESC, repository.sort.value.albumDir())
-        assertEquals(ArtistSort.ALBUM_COUNT, repository.sort.value.artistSort())
+        assertEquals(ArtistSortField.ALBUM_COUNT, repository.sort.value.artistSort())
     }
 
     @Test
@@ -53,7 +58,7 @@ class LibraryViewPreferencesRepositoryTest {
 
         repository.ensureLoaded()
 
-        assertEquals(SongSort.TITLE, repository.sort.value.songSort())
+        assertEquals(SongSortField.NAME, repository.sort.value.songSort())
     }
 
     @Test
@@ -68,10 +73,10 @@ class LibraryViewPreferencesRepositoryTest {
         repository.ensureLoaded()
 
         val sort = repository.sort.value
-        assertEquals(SongSort.TITLE.apiValue, sort.songs.field)
-        assertEquals(AlbumSort.NAME.apiValue, sort.albums.field)
+        assertEquals(SongSortField.NAME.apiValue, sort.songs.field)
+        assertEquals(AlbumSortField.NAME.apiValue, sort.albums.field)
         assertEquals(SortDir.DESC, sort.albumDir())
-        assertEquals(ArtistSort.NAME.apiValue, sort.artists.field)
+        assertEquals(ArtistSortField.NAME.apiValue, sort.artists.field)
     }
 
     @Test
@@ -85,7 +90,7 @@ class LibraryViewPreferencesRepositoryTest {
 
         repository.ensureLoaded()
 
-        assertEquals(SongSort.TITLE, repository.sort.value.songSort())
+        assertEquals(SongSortField.NAME, repository.sort.value.songSort())
         assertEquals(SortDir.ASC, repository.sort.value.songDir())
     }
 
@@ -94,9 +99,10 @@ class LibraryViewPreferencesRepositoryTest {
         val api = FakePreferencesApi()
         val repository = LibraryViewPreferencesRepository(testServerPreferences(api))
 
-        repository.setSongSort(SongSort.DATE_ADDED, SortDir.DESC)
-        repository.setAlbumSort(AlbumSort.SONG_COUNT, SortDir.DESC)
-        repository.setArtistSort(ArtistSort.LAST_PLAYED, SortDir.DESC)
+        repository.setSongSort(SongSortField.DATE_ADDED, SortDir.DESC)
+        repository.setAlbumSort(AlbumSortField.SONG_COUNT, SortDir.DESC)
+        repository.setArtistSort(ArtistSortField.LAST_PLAYED, SortDir.DESC)
+        repository.setGenreSort(GenreSortField.ALBUM_COUNT, SortDir.DESC)
 
         val stored =
             api.preferenceValues[LibraryViewPreferencesRepository.PREFERENCE_KEY] as JsonPrimitive
@@ -104,26 +110,28 @@ class LibraryViewPreferencesRepositoryTest {
         assertEquals(true, text.contains("\"dateAdded\""))
         assertEquals(true, text.contains("\"songCount\""))
         assertEquals(true, text.contains("\"lastPlayed\""))
-        assertEquals(SongSort.DATE_ADDED, repository.sort.value.songSort())
+        assertEquals(SongSortField.DATE_ADDED, repository.sort.value.songSort())
         assertEquals(SortDir.DESC, repository.sort.value.songDir())
-        assertEquals(AlbumSort.SONG_COUNT, repository.sort.value.albumSort())
-        assertEquals(ArtistSort.LAST_PLAYED, repository.sort.value.artistSort())
+        assertEquals(AlbumSortField.SONG_COUNT, repository.sort.value.albumSort())
+        assertEquals(ArtistSortField.LAST_PLAYED, repository.sort.value.artistSort())
+        assertEquals(GenreSortField.ALBUM_COUNT, repository.sort.value.genreSort())
+        assertEquals(SortDir.DESC, repository.sort.value.genreDir())
     }
 
     @Test
-    fun `ignores and never writes the web-owned library-sort key`() = runTest {
+    fun `ignores and never writes the web client's library sort keys`() = runTest {
         val api = FakePreferencesApi().apply {
-            preferenceValues["library-sort"] = JsonPrimitive(
+            preferenceValues["library-song-sort"] = JsonPrimitive(
                 """{"field":"playCount","direction":"desc"}""",
             )
         }
         val repository = LibraryViewPreferencesRepository(testServerPreferences(api))
 
         repository.ensureLoaded()
-        assertEquals(SongSort.TITLE, repository.sort.value.songSort())
+        assertEquals(SongSortField.NAME, repository.sort.value.songSort())
         assertEquals(SortDir.ASC, repository.sort.value.songDir())
 
-        repository.setSongSort(SongSort.ALBUM, SortDir.DESC)
+        repository.setSongSort(SongSortField.ALBUM, SortDir.DESC)
 
         assertEquals(listOf(LibraryViewPreferencesRepository.PREFERENCE_KEY), api.writtenKeys)
     }

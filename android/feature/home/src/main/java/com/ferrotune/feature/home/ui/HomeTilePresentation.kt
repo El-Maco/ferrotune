@@ -1,5 +1,7 @@
 package com.ferrotune.feature.home.ui
 
+import com.ferrotune.core.media.queueSort
+import com.ferrotune.core.network.ViewSortConfig
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -306,6 +308,7 @@ fun homeSectionQueueSpec(
     section: HomeSectionConfig,
     shuffle: Boolean,
     extraFilters: Map<String, JsonElement> = emptyMap(),
+    sort: ViewSortConfig? = null,
 ): QueueStartSpec {
     val filters = mutableMapOf<String, JsonElement>()
     val sourceType: String
@@ -379,6 +382,7 @@ fun homeSectionQueueSpec(
         sourceId = sourceId,
         sourceName = sourceName,
         filters = filters + extraFilters,
+        sort = sort?.let { queueSort(it.field, it.direction) },
         shuffle = shuffle,
     )
 }
@@ -389,7 +393,8 @@ fun homeSectionSongQueueSpec(
     extraFilters: Map<String, JsonElement>,
     songId: String,
     position: Int,
-): QueueStartSpec = homeSectionQueueSpec(section, shuffle = false, extraFilters = extraFilters)
+    sort: ViewSortConfig? = null,
+): QueueStartSpec = homeSectionQueueSpec(section, shuffle = false, extraFilters = extraFilters, sort = sort)
     .copy(startSongId = songId, startIndex = position)
 
 fun homeSectionLabel(section: HomeSectionConfig): String = when (section.kind) {

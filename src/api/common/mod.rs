@@ -8,6 +8,7 @@ pub mod playqueue;
 pub mod scrobbling;
 pub mod search;
 pub mod search_utils;
+pub mod sort_fields;
 pub mod sorting;
 pub mod starring;
 pub mod tag_io;

@@ -17,7 +17,9 @@ import com.ferrotune.core.media.QueueStartSpec
 import com.ferrotune.core.network.generated.SmartPlaylistInfo
 import com.ferrotune.core.network.generated.SongResponse
 import com.ferrotune.core.network.ViewSortConfig
-import com.ferrotune.core.network.ViewSortKey
+import com.ferrotune.core.network.KeyedViewSortKey
+import com.ferrotune.core.network.defaultSortDirection
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.core.network.paging.DEFAULT_PAGE_SIZE
 import com.ferrotune.feature.playlists.data.PlaylistRepository
@@ -92,14 +94,11 @@ class SmartPlaylistDetailViewModel @Inject constructor(
         load()
         viewModelScope.launch {
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
-            val stored = viewSortPreferences.config(
-                ViewSortKey.PLAYLIST_DETAIL,
-                ViewSortConfig(PlaylistRepository.PLAYLIST_SORT_CUSTOM, "asc"),
-            )
+            val stored = viewSortPreferences.config(KeyedViewSortKey.SMART_PLAYLIST, smartPlaylistId, PLAYLIST_ORDER)
             state.update {
                 it.copy(
                     sort = stored.field.takeIf { field ->
-                        smartPlaylistSortOptions.any { it.key == field }
+                        SortOptions.smartPlaylistSongs.any { it.key == field }
                     } ?: PlaylistRepository.PLAYLIST_SORT_CUSTOM,
                     sortDir = stored.direction.takeIf { direction ->
                         direction == "asc" || direction == "desc"
@@ -133,7 +132,7 @@ class SmartPlaylistDetailViewModel @Inject constructor(
     }
 
     fun selectSort(sort: String) {
-        state.update { it.copy(sort = sort) }
+        state.update { it.copy(sort = sort, sortDir = defaultSortDirection(sort)) }
         persistSort()
     }
 
@@ -146,9 +145,10 @@ class SmartPlaylistDetailViewModel @Inject constructor(
         val current = state.value
         viewModelScope.launch {
             viewSortPreferences.setSort(
-                ViewSortKey.PLAYLIST_DETAIL,
-                current.sort,
-                current.sortDir,
+                KeyedViewSortKey.SMART_PLAYLIST,
+                smartPlaylistId,
+                ViewSortConfig(current.sort, current.sortDir),
+                PLAYLIST_ORDER,
             )
         }
     }

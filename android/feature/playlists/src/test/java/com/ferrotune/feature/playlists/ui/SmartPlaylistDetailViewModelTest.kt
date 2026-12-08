@@ -2,7 +2,7 @@ package com.ferrotune.feature.playlists.ui
 
 import androidx.lifecycle.SavedStateHandle
 import com.ferrotune.core.actions.UserMessages
-import com.ferrotune.core.network.ViewSortKey
+import com.ferrotune.core.network.KeyedViewSortKey
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.core.testing.FakeApiProvider
 import com.ferrotune.core.testing.FakePlaybackStarter
@@ -47,10 +47,14 @@ class SmartPlaylistDetailViewModelTest {
     }
 
     @Test
-    fun `shares the playlist sort preference with regular playlists`() {
+    fun `restores this smart playlist's own sort`() {
         val api = FakePreferencesApi().apply {
-            preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] = JsonPrimitive(
-                """{"field":"duration","direction":"desc"}""",
+            preferenceValues[KeyedViewSortKey.SMART_PLAYLIST.preferenceKey] = JsonPrimitive(
+                """{"sp-1":{"field":"duration","direction":"desc"}}""",
+            )
+            // A regular playlist with the same id keeps its sort to itself.
+            preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] = JsonPrimitive(
+                """{"sp-1":{"field":"artist","direction":"asc"}}""",
             )
         }
 
@@ -61,14 +65,14 @@ class SmartPlaylistDetailViewModelTest {
     }
 
     @Test
-    fun `sort changes are persisted for the account`() {
+    fun `sort changes are persisted for this smart playlist`() {
         val api = FakePreferencesApi()
         val viewModel = viewModel(api)
 
         viewModel.selectSort("artist")
         viewModel.toggleSortDir()
 
-        val stored = api.preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] as JsonPrimitive
-        assertEquals("""{"field":"artist","direction":"desc"}""", stored.content)
+        val stored = api.preferenceValues[KeyedViewSortKey.SMART_PLAYLIST.preferenceKey] as JsonPrimitive
+        assertEquals("""{"sp-1":{"field":"artist","direction":"desc"}}""", stored.content)
     }
 }

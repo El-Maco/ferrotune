@@ -43,8 +43,6 @@ test.describe("Sorting and Filtering", () => {
     await page.goto("/library/songs");
     await waitForPageReady(page);
 
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const filterInput = page.getByRole("textbox", { name: /filter/i });
@@ -78,8 +76,6 @@ test.describe("Sorting and Filtering", () => {
     await page.goto("/library/songs");
     await waitForPageReady(page);
 
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     // Helper to extract song titles from the visible rows
@@ -186,25 +182,107 @@ test.describe("Sorting and Filtering", () => {
     }
   });
 
-  test("can toggle between grid and list view", async ({
+  test("songs are always a list; album, artist and genre tabs toggle grid and list", async ({
     authenticatedPage: page,
   }) => {
     await page.goto("/library/songs");
     await waitForPageReady(page);
+    await expect(
+      page.locator('[data-testid="song-row"]').first(),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /grid view/i })).toHaveCount(
+      0,
+    );
 
-    // Switch to list view
-    const listButton = page.getByRole("button", { name: /list view/i });
-    await listButton.click();
+    await page.goto("/library/albums");
+    await waitForPageReady(page);
+    await page.getByRole("button", { name: /grid view/i }).click();
+    await expect(
+      page.locator('[data-testid="media-card"]').first(),
+    ).toBeVisible();
 
-    const songRows = page.locator('[data-testid="song-row"]');
-    await expect(songRows.first()).toBeVisible({ timeout: 3000 });
+    // Each tab keeps its own choice: list on artists leaves albums a grid
+    await page.goto("/library/artists");
+    await waitForPageReady(page);
+    await page.getByRole("button", { name: /list view/i }).click();
+    await expect(
+      page.getByRole("button", { name: /list view/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.goto("/library/albums");
+    await expect(
+      page.getByRole("button", { name: /grid view/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
 
-    // Switch to grid view
-    const gridButton = page.getByRole("button", { name: /grid view/i });
-    await gridButton.click();
+  test("library tabs keep their own sort and offer only supported fields", async ({
+    authenticatedPage: page,
+  }) => {
+    await page.goto("/library/artists");
+    await waitForPageReady(page);
+    await page.getByRole("button", { name: /sort options/i }).click();
+    // Song fields the artist sort doesn't support aren't offered
+    await expect(
+      page.getByRole("menuitem", { name: "Play Count", exact: true }),
+    ).toHaveCount(0);
+    const byAlbumCount = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/search" &&
+        url.searchParams.get("artistSort") === "albumCount" &&
+        url.searchParams.get("artistSortDir") === "desc"
+      );
+    });
+    // Counts start biggest first
+    await page
+      .getByRole("menuitem", { name: "Album Count", exact: true })
+      .click();
+    await byAlbumCount;
 
-    const mediaCards = page.locator('[data-testid="media-card"]');
-    await expect(mediaCards.first()).toBeVisible({ timeout: 3000 });
+    // The albums tab still has its own (default) sort
+    const albumsByName = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/search" &&
+        url.searchParams.get("albumSort") === "name"
+      );
+    });
+    await page.goto("/library/albums");
+    await albumsByName;
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Album Count", exact: true }),
+    ).toHaveCount(0);
+    const byDuration = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.searchParams.get("albumSort") === "duration" &&
+        url.searchParams.get("albumSortDir") === "asc"
+      );
+    });
+    await page.getByRole("menuitem", { name: "Duration", exact: true }).click();
+    await byDuration;
+  });
+
+  test("genres tab sorts on the server", async ({
+    authenticatedPage: page,
+  }) => {
+    await page.goto("/library/genres");
+    await waitForPageReady(page);
+    const bySongCount = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/genres" &&
+        url.searchParams.get("sort") === "songCount" &&
+        url.searchParams.get("sortDir") === "desc"
+      );
+    });
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await page
+      .getByRole("menuitem", { name: "Song Count", exact: true })
+      .click();
+    await bySongCount;
+    // Rock has the most fixture songs
+    await expect(page.getByText("Rock").first()).toBeVisible();
   });
 
   test("library songs sort by listening time", async ({
@@ -233,13 +311,8 @@ test.describe("Sorting and Filtering", () => {
 
     await page.goto("/library/songs");
     await waitForPageReady(page);
-    await page.getByRole("button", { name: /list view/i }).click();
 
-    await page.getByRole("button", { name: /sort options/i }).click();
-    await page
-      .getByRole("menuitem", { name: "Listening Time", exact: true })
-      .click();
-    // Choosing the active field again flips it to most listened first.
+    // Listening time starts most listened first.
     const mostListenedFirst = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -265,12 +338,10 @@ test.describe("Sorting and Filtering", () => {
         url.searchParams.get("songSortDir") === "desc"
       );
     });
-    for (let click = 0; click < 2; click++) {
-      await page.getByRole("button", { name: /sort options/i }).click();
-      await page
-        .getByRole("menuitem", { name: /recent listening time/i })
-        .click();
-    }
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await page
+      .getByRole("menuitem", { name: /recent listening time/i })
+      .click();
     await recentFirst;
 
     await expect(
@@ -309,6 +380,40 @@ test.describe("Sorting and Filtering", () => {
 
     await page.goto("/history");
     await historyResponse;
+  });
+
+  test("history shows the last played column by default", async ({
+    authenticatedPage: page,
+    server,
+  }) => {
+    const headers = {
+      Authorization: `Basic ${Buffer.from(`${server.username}:${server.password}`).toString("base64")}`,
+    };
+    const songs = await page.request.get(`${server.url}/api/songs/match-list`, {
+      headers,
+    });
+    const songId = ((await songs.json()) as { songs: Array<{ id: string }> })
+      .songs[0]?.id;
+    expect(songId).toBeTruthy();
+    const scrobble = await page.request.post(`${server.url}/api/scrobbles`, {
+      headers,
+      data: { id: songId, time: Date.now() - 60_000, submission: true },
+    });
+    expect(scrobble.ok()).toBeTruthy();
+
+    await page.goto("/history");
+    await expect(
+      page.getByRole("columnheader", { name: "Last Played" }),
+    ).toBeVisible();
+
+    // The library song list keeps its own columns
+    await page.goto("/library/songs");
+    await expect(
+      page.locator('[data-testid="song-row"]').first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("columnheader", { name: "Last Played" }),
+    ).toHaveCount(0);
   });
 
   test("album and artist detail views can sort by last played", async ({

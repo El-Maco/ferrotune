@@ -14,22 +14,18 @@ import { useTrackSelection } from "@/lib/hooks/use-track-selection";
 import { startQueueAtom, type QueueSourceType } from "@/lib/store/server-queue";
 import {
   applySearchTermsToQueueAtom,
-  artistDetailViewModeAtom,
   artistDetailSortAtom,
   artistDetailColumnVisibilityAtom,
+  type SortConfig,
 } from "@/lib/store/ui";
+import { ARTIST_SONG_SORT_OPTIONS } from "@/lib/sorting";
 import { useStarredArtist } from "@/lib/store/starred";
 import { getClient } from "@/lib/api/client";
 import { queueTextFilter } from "@/lib/queue/source-filters";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlbumCard, AlbumCardSkeleton } from "@/components/browse/album-card";
-import {
-  SongRow,
-  SongRowSkeleton,
-  SongCard,
-  SongCardSkeleton,
-} from "@/components/browse/song-row";
+import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
 import {
   VirtualizedGrid,
   VirtualizedList,
@@ -41,13 +37,16 @@ import { ActionBar } from "@/components/shared/action-bar";
 import {
   SongListToolbar,
   MobileFilterInput,
-  AlbumDetailMobileMenu,
+  SongListOptionsMenu,
 } from "@/components/shared/song-list-toolbar";
 import { SongListHeader } from "@/components/shared/song-list-header";
 import { EmptyState, EmptyFilterState } from "@/components/shared/empty-state";
 import { formatCount } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import type { Album } from "@/lib/api/types";
+
+/** Songs grouped by album, the artist page's own order. */
+const ALBUM_ORDER: SortConfig = { field: "custom", direction: "asc" };
 
 function ArtistDetailContent() {
   const pageSize = 100;
@@ -67,7 +66,6 @@ function ArtistDetailContent() {
   const applySearchTermsToQueue = useAtomValue(applySearchTermsToQueueAtom);
 
   // View settings
-  const [viewMode, setViewMode] = useAtom(artistDetailViewModeAtom);
   const [sortConfig, setSortConfig] = useAtom(artistDetailSortAtom);
   const [columnVisibility, setColumnVisibility] = useAtom(
     artistDetailColumnVisibilityAtom,
@@ -365,11 +363,10 @@ function ArtistDetailContent() {
           </div>
           {/* Mobile overflow menu */}
           <div className="md:hidden">
-            <AlbumDetailMobileMenu
+            <SongListOptionsMenu
               sortConfig={sortConfig}
               onSortChange={setSortConfig}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
+              sortOptions={ARTIST_SONG_SORT_OPTIONS}
               columnVisibility={columnVisibility}
               onColumnVisibilityChange={setColumnVisibility}
             />
@@ -382,44 +379,64 @@ function ArtistDetailContent() {
               filterPlaceholder="Filter songs..."
               sortConfig={sortConfig}
               onSortChange={setSortConfig}
+              sortOptions={ARTIST_SONG_SORT_OPTIONS}
+              defaultSort={ALBUM_ORDER}
               columnVisibility={columnVisibility}
               onColumnVisibilityChange={setColumnVisibility}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
             />
           </div>
         </div>
         {songsQuery.isLoading ? (
-          viewMode === "grid" ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <SongCardSkeleton key={i} />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <SongRowSkeleton key={i} showCover />
-              ))}
-            </div>
-          )
+          <div className="space-y-1">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <SongRowSkeleton key={i} showCover />
+            ))}
+          </div>
         ) : displaySongs.length > 0 ? (
           <div className={cn("", selection.hasSelection && "select-none")}>
-            {viewMode === "grid" ? (
-              <VirtualizedGrid
+            <>
+              <SongListHeader
+                columnVisibility={columnVisibility}
+                showCover
+                sortConfig={sortConfig}
+                onSortChange={setSortConfig}
+              />
+              <VirtualizedList
                 items={displaySongs}
                 renderItem={(song, index) => (
-                  <SongCard
+                  <SongRow
                     song={song}
-                    index={index}
+                    index={columnVisibility.trackNumber ? index : undefined}
+                    showCover
+                    showArtist={columnVisibility.artist}
+                    showAlbum={columnVisibility.album}
+                    showDuration={columnVisibility.duration}
+                    showPlayCount={columnVisibility.playCount}
+                    showPlayStarts={columnVisibility.playStarts}
+                    showListeningTime={columnVisibility.listeningTime}
+                    showLikes={columnVisibility.likes}
+                    showYear={columnVisibility.year}
+                    showDateAdded={columnVisibility.dateAdded}
+                    showLastPlayed={columnVisibility.lastPlayed}
+                    showStarred={columnVisibility.starred}
+                    showGenre={columnVisibility.genre}
+                    showBitRate={columnVisibility.bitRate}
+                    showFormat={columnVisibility.format}
+                    showRating={columnVisibility.rating}
                     queueSource={artistQueueSource}
                     isSelected={selection.isSelected(song.id)}
                     isSelectionMode={selection.hasSelection}
                     onSelect={selection.handleSelect}
                   />
                 )}
-                renderSkeleton={() => <SongCardSkeleton />}
+                renderSkeleton={() => (
+                  <SongRowSkeleton
+                    showCover
+                    showIndex={columnVisibility.trackNumber}
+                  />
+                )}
                 getItemKey={(song) => song.id}
+                estimateItemHeight={56}
                 totalCount={totalSongs}
                 hasNextPage={songsQuery.hasNextPage}
                 isFetchingNextPage={songsQuery.isFetchingNextPage}
@@ -428,60 +445,7 @@ function ArtistDetailContent() {
                 }}
                 autoScrollMargin
               />
-            ) : (
-              <>
-                <SongListHeader
-                  columnVisibility={columnVisibility}
-                  showCover
-                  sortConfig={sortConfig}
-                  onSortChange={setSortConfig}
-                />
-                <VirtualizedList
-                  items={displaySongs}
-                  renderItem={(song, index) => (
-                    <SongRow
-                      song={song}
-                      index={columnVisibility.trackNumber ? index : undefined}
-                      showCover
-                      showArtist={columnVisibility.artist}
-                      showAlbum={columnVisibility.album}
-                      showDuration={columnVisibility.duration}
-                      showPlayCount={columnVisibility.playCount}
-                      showPlayStarts={columnVisibility.playStarts}
-                      showListeningTime={columnVisibility.listeningTime}
-                      showLikes={columnVisibility.likes}
-                      showYear={columnVisibility.year}
-                      showDateAdded={columnVisibility.dateAdded}
-                      showLastPlayed={columnVisibility.lastPlayed}
-                      showStarred={columnVisibility.starred}
-                      showGenre={columnVisibility.genre}
-                      showBitRate={columnVisibility.bitRate}
-                      showFormat={columnVisibility.format}
-                      showRating={columnVisibility.rating}
-                      queueSource={artistQueueSource}
-                      isSelected={selection.isSelected(song.id)}
-                      isSelectionMode={selection.hasSelection}
-                      onSelect={selection.handleSelect}
-                    />
-                  )}
-                  renderSkeleton={() => (
-                    <SongRowSkeleton
-                      showCover
-                      showIndex={columnVisibility.trackNumber}
-                    />
-                  )}
-                  getItemKey={(song) => song.id}
-                  estimateItemHeight={56}
-                  totalCount={totalSongs}
-                  hasNextPage={songsQuery.hasNextPage}
-                  isFetchingNextPage={songsQuery.isFetchingNextPage}
-                  fetchNextPage={() => {
-                    void songsQuery.fetchNextPage();
-                  }}
-                  autoScrollMargin
-                />
-              </>
-            )}
+            </>
           </div>
         ) : debouncedFilter.trim() ? (
           <EmptyFilterState message="No songs match your filter" />

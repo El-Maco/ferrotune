@@ -15,7 +15,10 @@ import com.ferrotune.core.testing.testServerPreferences
 import com.ferrotune.feature.library.data.LibraryFilters
 import com.ferrotune.feature.library.data.LibraryRepository
 import com.ferrotune.feature.library.data.LibraryViewPreferencesRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
+import com.ferrotune.core.network.generated.GenreSortField
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.ArtistSortField
 import com.ferrotune.feature.library.data.SortDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,10 +65,10 @@ class LibraryViewModelTest {
     fun `song sort selection and direction are independent per tab`() {
         val viewModel = viewModel()
 
-        viewModel.selectSongSort(SongSort.ARTIST)
+        viewModel.selectSongSort(SongSortField.ARTIST)
         viewModel.toggleSongSortDir()
 
-        assertEquals(SongSort.ARTIST, viewModel.uiState.value.songSort)
+        assertEquals(SongSortField.ARTIST, viewModel.uiState.value.songSort)
         assertEquals(SortDir.DESC, viewModel.uiState.value.songSortDir)
         assertEquals(SortDir.ASC, viewModel.uiState.value.albumSortDir)
     }
@@ -73,7 +76,7 @@ class LibraryViewModelTest {
     @Test
     fun `genres load populates state`() {
         val api = FakeFerrotuneApi(
-            onGenres = {
+            onGenres = { _, _, _ ->
                 FerrotuneGenresResponse(
                     GenresList(listOf(GenreResponse(value = "Rock", songCount = 3, albumCount = 1)))
                 )
@@ -88,8 +91,40 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun `genres are sorted on the server`() {
+        val requests = mutableListOf<List<String?>>()
+        val api = FakeFerrotuneApi(
+            onGenres = { filter, sort, sortDir ->
+                requests += listOf(filter, sort, sortDir)
+                FerrotuneGenresResponse(GenresList(emptyList()))
+            },
+        )
+        val viewModel = viewModel(api)
+        assertEquals(listOf(null, "name", "asc"), requests.last())
+
+        viewModel.selectTab(LibraryTab.GENRES)
+        // Counts start biggest first.
+        viewModel.selectSort("songCount")
+
+        assertEquals(listOf(null, "songCount", "desc"), requests.last())
+        assertEquals(GenreSortField.SONG_COUNT, viewModel.uiState.value.genreSort)
+    }
+
+    @Test
+    fun `newly picked library sorts start in the field's default direction`() {
+        val viewModel = viewModel()
+
+        viewModel.selectSongSort(SongSortField.PLAY_COUNT)
+        assertEquals(SortDir.DESC, viewModel.uiState.value.songSortDir)
+        viewModel.selectAlbumSort(AlbumSortField.ARTIST)
+        assertEquals(SortDir.ASC, viewModel.uiState.value.albumSortDir)
+        viewModel.selectArtistSort(ArtistSortField.STARRED)
+        assertEquals(SortDir.DESC, viewModel.uiState.value.artistSortDir)
+    }
+
+    @Test
     fun `genres failure surfaces an error`() {
-        val api = FakeFerrotuneApi(onGenres = { throw IllegalStateException("boom") })
+        val api = FakeFerrotuneApi(onGenres = { _, _, _ -> throw IllegalStateException("boom") })
 
         val viewModel = viewModel(api)
 
@@ -101,7 +136,7 @@ class LibraryViewModelTest {
     fun `playSong starts a library queue with the current sort`() {
         val starter = FakePlaybackStarter()
         val viewModel = viewModel(starter = starter)
-        viewModel.selectSongSort(SongSort.DATE_ADDED)
+        viewModel.selectSongSort(SongSortField.DATE_ADDED)
 
         viewModel.playSong("song-9", position = 4)
 
@@ -111,7 +146,8 @@ class LibraryViewModelTest {
         assertEquals(4, spec.startIndex)
         assertEquals(JsonPrimitive("*"), spec.filters["query"])
         assertEquals("dateAdded", (spec.sort?.get("field") as JsonPrimitive).content)
-        assertEquals("asc", (spec.sort?.get("direction") as JsonPrimitive).content)
+        // Date added starts newest first.
+        assertEquals("desc", (spec.sort?.get("direction") as JsonPrimitive).content)
     }
 
     @Test

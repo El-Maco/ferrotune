@@ -8,9 +8,9 @@ import { useVirtualizedScrollRestoration } from "@/lib/hooks/use-virtualized-scr
 import { useItemSelection } from "@/lib/hooks/use-track-selection";
 import { useSparsePagination } from "@/lib/hooks/use-sparse-pagination";
 import {
-  albumViewModeAtom,
+  artistViewModeAtom,
   libraryFilterAtom,
-  librarySortAtom,
+  libraryArtistSortAtom,
   advancedFiltersAtom,
   hasActiveFiltersAtom,
   libraryArtistColumnVisibilityAtom,
@@ -39,9 +39,9 @@ export default function ArtistsPage() {
   const { isReady, isLoading: authLoading } = useAuth({
     redirectToLogin: true,
   });
-  const [viewMode] = useAtom(albumViewModeAtom);
+  const [viewMode] = useAtom(artistViewModeAtom);
   const filter = useAtomValue(libraryFilterAtom);
-  const sortConfig = useAtomValue(librarySortAtom);
+  const sortConfig = useAtomValue(libraryArtistSortAtom);
   const debouncedFilter = useDebounce(filter, 300);
   const advancedFilters = useAtomValue(advancedFiltersAtom);
   const hasActiveFilters = useAtomValue(hasActiveFiltersAtom);

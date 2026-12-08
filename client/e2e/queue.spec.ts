@@ -20,10 +20,6 @@ import type { Page } from "@playwright/test";
 async function playFilteredFlacTrack(page: Page, trackName = "FLAC Track One") {
   await page.goto("/library/songs");
 
-  const listViewButton = page.getByRole("button", { name: /list view/i });
-  await expect(listViewButton).toBeVisible({ timeout: 10000 });
-  await listViewButton.click();
-
   const filterInput = page.getByLabel("Filter library items");
   await expect(filterInput).toBeVisible({ timeout: 10000 });
 
@@ -147,9 +143,6 @@ test.describe.serial("Queue Management", () => {
     await expect(page.locator("footer")).toContainText("First Song");
 
     await page.goto("/library/songs");
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     await queueFromContextMenu(page, "FLAC Track One", /play next/i);
@@ -194,9 +187,6 @@ test.describe.serial("Queue Management", () => {
     await expect(page.locator("footer")).toContainText("First Song");
 
     await page.goto("/library/songs");
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
     await queueFromContextMenu(page, "FLAC Track One", /play next/i);
 
@@ -250,9 +240,6 @@ test.describe.serial("Queue Management", () => {
     await expect(page.locator("footer")).toContainText("First Song");
 
     await page.goto("/library/songs");
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
     await queueFromContextMenu(page, "FLAC Track One", /play next/i);
 
@@ -330,9 +317,6 @@ test.describe.serial("Queue Management", () => {
     await expect(page.locator("footer")).toContainText("First Song");
 
     await page.goto("/library/songs");
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
     await queueFromContextMenu(page, "FLAC Track One", /play next/i);
     await queueFromContextMenu(page, "FLAC Track Two", /add to queue/i);
@@ -384,14 +368,10 @@ test.describe.serial("Queue Management", () => {
     await expect(page.locator("footer")).toContainText("Third Song");
   });
 
-  test("library songs marks the played row and card as current", async ({
+  test("library songs marks the played row as current", async ({
     authenticatedPage: page,
   }) => {
     await page.goto("/library/songs");
-
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const flacRow = page
@@ -440,19 +420,6 @@ test.describe.serial("Queue Management", () => {
     await expect(
       page.locator('[data-testid="song-row"][data-current-track="true"]'),
     ).toHaveCount(1);
-
-    const gridViewButton = page.getByRole("button", { name: /grid view/i });
-    await expect(gridViewButton).toBeVisible({ timeout: 10000 });
-    await gridViewButton.click();
-
-    const flacCard = page
-      .locator('[data-testid="media-card"]')
-      .filter({ hasText: "FLAC Track One" })
-      .first();
-
-    await expect(flacCard).toHaveAttribute("data-current-track", "true", {
-      timeout: 10000,
-    });
   });
 
   test("search terms can be excluded from queue materialization", async ({

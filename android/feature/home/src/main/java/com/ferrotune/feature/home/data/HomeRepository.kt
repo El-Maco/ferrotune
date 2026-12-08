@@ -1,5 +1,6 @@
 package com.ferrotune.feature.home.data
 
+import com.ferrotune.core.network.ViewSortConfig
 import com.ferrotune.core.network.FerrotuneApiProvider
 import com.ferrotune.core.network.dto.PeriodReviewQuery
 import com.ferrotune.core.network.generated.DiscoveryResponse
@@ -23,44 +24,47 @@ class HomeRepository @Inject constructor(
 ) {
     suspend fun continueListening(
         size: Long = DEFAULT_SECTION_SIZE,
+        sort: ViewSortConfig? = null,
     ): HomeContinueListeningSection = apiProvider.requireApi().continueListening(
         mapOf(
             "size" to size.toString(),
             "offset" to "0",
             "inlineImages" to INLINE_IMAGES,
-        ),
+        ) + sort.params(),
     )
 
     suspend fun mostPlayedRecently(
         since: String,
         size: Long = DEFAULT_SECTION_SIZE,
+        sort: ViewSortConfig? = null,
     ): MostPlayedRecentlyResponse = apiProvider.requireApi().mostPlayedRecently(
         mapOf(
             "size" to size.toString(),
             "offset" to "0",
             "since" to since,
             "inlineImages" to INLINE_IMAGES,
-        ),
+        ) + sort.params(),
     )
 
     /** The user's liked songs, most likes first. */
-    suspend fun mostLiked(size: Long = DEFAULT_SECTION_SIZE): MostLikedResponse =
+    suspend fun mostLiked(size: Long = DEFAULT_SECTION_SIZE, sort: ViewSortConfig? = null): MostLikedResponse =
         apiProvider.requireApi().mostLiked(
             mapOf(
                 "size" to size.toString(),
                 "offset" to "0",
                 "inlineImages" to INLINE_IMAGES,
-            ),
+            ) + sort.params(),
         )
 
     suspend fun forgottenFavorites(
         size: Long = DEFAULT_SECTION_SIZE,
+        sort: ViewSortConfig? = null,
     ): HomeForgottenFavoritesSection = apiProvider.requireApi().forgottenFavorites(
         mapOf(
             "size" to size.toString(),
             "offset" to "0",
             "inlineImages" to INLINE_IMAGES,
-        ),
+        ) + sort.params(),
     )
 
     suspend fun albumList(
@@ -68,6 +72,7 @@ class HomeRepository @Inject constructor(
         size: Long = DEFAULT_SECTION_SIZE,
         since: String? = null,
         seed: Long? = null,
+        sort: ViewSortConfig? = null,
     ): FerrotuneAlbumListResponse = apiProvider.requireApi().albums(
         buildMap {
             put("type", type)
@@ -76,6 +81,7 @@ class HomeRepository @Inject constructor(
             put("inlineImages", INLINE_IMAGES)
             since?.let { put("since", it) }
             seed?.let { put("seed", it.toString()) }
+            putAll(sort.params())
         },
     )
 
@@ -138,3 +144,7 @@ class HomeRepository @Inject constructor(
         const val INLINE_IMAGES = "medium"
     }
 }
+
+/** A section's `sort`/`sortDir` query parameters, when it has a chosen sort. */
+private fun ViewSortConfig?.params(): Map<String, String> =
+    this?.let { mapOf("sort" to it.field, "sortDir" to it.direction) }.orEmpty()

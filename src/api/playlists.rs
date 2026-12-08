@@ -2,6 +2,7 @@
 
 use crate::api::auth::FerrotuneAuthenticatedUser;
 use crate::api::common::models::SongPlayStats;
+use crate::api::common::sort_fields::{PlaylistsSortField, SortField};
 use crate::api::common::starring::{get_ratings_map, get_starred_map};
 use crate::api::common::utils::{format_datetime_iso, format_datetime_iso_ms};
 use crate::api::inline_thumbnails::{get_song_thumbnails_base64, InlineImagesParam};
@@ -206,7 +207,7 @@ pub struct PlaylistBrowseQuery {
     /// Case-insensitive substring match on names (playlists also match their
     /// comment and owner).
     pub filter: Option<String>,
-    /// name (default), songCount, duration, created/dateAdded, changed
+    /// A [`PlaylistsSortField`]; name by default
     pub sort: Option<String>,
     /// asc (default) or desc
     pub sort_dir: Option<String>,
@@ -232,13 +233,12 @@ pub struct PlaylistBrowseResponse {
     pub items: Vec<PlaylistBrowseItem>,
 }
 
-/// Sort key for a browse item: (name, song count, duration, created, changed).
+/// Sort key for a browse item: (name, song count, duration, created).
 struct BrowseSortKey {
     name: String,
     song_count: i64,
     duration: i64,
     created: String,
-    changed: String,
 }
 
 impl PlaylistBrowseItem {
@@ -263,7 +263,6 @@ impl PlaylistBrowseItem {
                 song_count: playlist.song_count,
                 duration: playlist.duration,
                 created: playlist.created.clone(),
-                changed: playlist.changed.clone(),
             };
         }
         let smart = self
@@ -275,7 +274,6 @@ impl PlaylistBrowseItem {
             song_count: smart.song_count.unwrap_or(0),
             duration: 0,
             created: format_datetime_iso(smart.created_at),
-            changed: format_datetime_iso(smart.updated_at),
         }
     }
 }
@@ -290,12 +288,11 @@ fn sort_browse_items(
         .map(|item| (item.sort_key(), item))
         .collect();
     keyed.sort_by(|(a, _), (b, _)| {
-        let primary = match sort.unwrap_or("name") {
-            "songCount" => a.song_count.cmp(&b.song_count),
-            "duration" => a.duration.cmp(&b.duration),
-            "created" | "dateAdded" => a.created.cmp(&b.created),
-            "changed" => a.changed.cmp(&b.changed),
-            _ => a.name.cmp(&b.name),
+        let primary = match PlaylistsSortField::parse(sort) {
+            Some(PlaylistsSortField::SongCount) => a.song_count.cmp(&b.song_count),
+            Some(PlaylistsSortField::Duration) => a.duration.cmp(&b.duration),
+            Some(PlaylistsSortField::DateAdded) => a.created.cmp(&b.created),
+            Some(PlaylistsSortField::Name) | None => a.name.cmp(&b.name),
         };
         let primary = if descending {
             primary.reverse()

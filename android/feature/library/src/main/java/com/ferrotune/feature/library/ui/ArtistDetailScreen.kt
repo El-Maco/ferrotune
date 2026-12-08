@@ -1,5 +1,6 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -273,7 +274,7 @@ fun ArtistDetailScreen(
             extraContent = {
                 SongColumnsMenuRow(songColumns)
                 SortSheetSection(
-                    options = DETAIL_SONG_SORT_OPTIONS,
+                    options = SortOptions.artistSongs,
                     selectedKey = state.sort,
                     ascending = state.sortDir == SortDir.ASC,
                     onSelect = viewModel::selectSort,

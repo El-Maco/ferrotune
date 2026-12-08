@@ -8,10 +8,10 @@ import com.ferrotune.core.testing.FakeApiProvider
 import com.ferrotune.core.testing.FakePlaybackStarter
 import com.ferrotune.core.testing.FakePreferencesApi
 import com.ferrotune.core.testing.testServerPreferences
-import com.ferrotune.feature.library.data.AlbumSort
-import com.ferrotune.feature.library.data.ArtistSort
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.ArtistSortField
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,11 +64,11 @@ class FavoritesViewModelTest {
 
         val state = viewModel(api).uiState.value
 
-        assertEquals(SongSort.PLAY_COUNT, state.songSort)
+        assertEquals(SongSortField.PLAY_COUNT, state.songSort)
         assertEquals(SortDir.DESC, state.songSortDir)
-        assertEquals(AlbumSort.YEAR, state.albumSort)
+        assertEquals(AlbumSortField.YEAR, state.albumSort)
         assertEquals(SortDir.DESC, state.albumSortDir)
-        assertEquals(ArtistSort.ALBUM_COUNT, state.artistSort)
+        assertEquals(ArtistSortField.ALBUM_COUNT, state.artistSort)
         assertEquals(SortDir.DESC, state.artistSortDir)
     }
 
@@ -80,7 +80,7 @@ class FavoritesViewModelTest {
         viewModel.selectTab(FavoritesTab.ALBUMS)
         viewModel.selectSort("year")
 
-        assertEquals(AlbumSort.YEAR, viewModel.uiState.value.albumSort)
+        assertEquals(AlbumSortField.YEAR, viewModel.uiState.value.albumSort)
         assertEquals(listOf(ViewSortKey.FAVORITE_ALBUMS.preferenceKey), api.writtenKeys)
         val stored = api.preferenceValues[ViewSortKey.FAVORITE_ALBUMS.preferenceKey] as JsonPrimitive
         assertEquals("""{"field":"year","direction":"asc"}""", stored.content)
@@ -93,9 +93,9 @@ class FavoritesViewModelTest {
 
         viewModel.toggleSortDirection()
 
-        assertEquals(SortDir.DESC, viewModel.uiState.value.songSortDir)
+        assertEquals(SortDir.ASC, viewModel.uiState.value.songSortDir)
         val stored = api.preferenceValues[ViewSortKey.FAVORITE_SONGS.preferenceKey] as JsonPrimitive
-        assertEquals("""{"field":"name","direction":"desc"}""", stored.content)
+        assertEquals("""{"field":"starred","direction":"asc"}""", stored.content)
     }
 
     @Test
@@ -108,7 +108,28 @@ class FavoritesViewModelTest {
 
         val state = viewModel(api).uiState.value
 
-        assertEquals(SongSort.TITLE, state.songSort)
-        assertEquals(SortDir.ASC, state.songSortDir)
+        assertEquals(SongSortField.STARRED, state.songSort)
+        assertEquals(SortDir.DESC, state.songSortDir)
+    }
+
+    @Test
+    fun `every tab opens most recently favorited first`() {
+        val state = viewModel(FakePreferencesApi()).uiState.value
+
+        assertEquals(SongSortField.STARRED, state.songSort)
+        assertEquals(AlbumSortField.STARRED, state.albumSort)
+        assertEquals(ArtistSortField.STARRED, state.artistSort)
+        assertEquals(SortDir.DESC, state.artistSortDir)
+    }
+
+    @Test
+    fun `a newly picked field starts in its default direction`() {
+        val viewModel = viewModel(FakePreferencesApi())
+        viewModel.selectTab(FavoritesTab.ARTISTS)
+
+        viewModel.selectSort("name")
+        assertEquals(SortDir.ASC, viewModel.uiState.value.artistSortDir)
+        viewModel.selectSort("songCount")
+        assertEquals(SortDir.DESC, viewModel.uiState.value.artistSortDir)
     }
 }

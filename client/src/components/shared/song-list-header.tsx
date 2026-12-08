@@ -1,18 +1,14 @@
 import { cn } from "@/lib/utils";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { defaultSortDirection, nextSortConfig } from "@/lib/sorting";
 import type {
   ColumnVisibility,
   FilesColumnVisibility,
   AlbumColumnVisibility,
   ArtistColumnVisibility,
+  SortConfig,
   SortField,
-  SortDirection,
 } from "@/lib/store/ui";
-
-interface SortConfig {
-  field: SortField;
-  direction: SortDirection;
-}
 
 interface SongListHeaderProps {
   /** Column visibility settings */
@@ -91,14 +87,11 @@ export function SongListHeader({
   const showIndex = showIndexProp ?? columnVisibility.trackNumber;
   const handleSort = (field: SortField) => {
     if (!onSortChange) return;
-    if (sortConfig?.field === field) {
-      onSortChange({
-        field,
-        direction: sortConfig.direction === "asc" ? "desc" : "asc",
-      });
-    } else {
-      onSortChange({ field, direction: "asc" });
-    }
+    onSortChange(
+      sortConfig
+        ? nextSortConfig(sortConfig, field)
+        : { field, direction: defaultSortDirection(field) },
+    );
   };
 
   return (

@@ -10,7 +10,7 @@ import { useSparsePagination } from "@/lib/hooks/use-sparse-pagination";
 import {
   albumViewModeAtom,
   libraryFilterAtom,
-  librarySortAtom,
+  libraryAlbumSortAtom,
   advancedFiltersAtom,
   libraryAlbumColumnVisibilityAtom,
 } from "@/lib/store/ui";
@@ -40,7 +40,7 @@ export default function AlbumsPage() {
   });
   const [viewMode] = useAtom(albumViewModeAtom);
   const filter = useAtomValue(libraryFilterAtom);
-  const sortConfig = useAtomValue(librarySortAtom);
+  const sortConfig = useAtomValue(libraryAlbumSortAtom);
   const advancedFilters = useAtomValue(advancedFiltersAtom);
   const columnVisibility = useAtomValue(libraryAlbumColumnVisibilityAtom);
   const debouncedFilter = useDebounce(filter, 300);

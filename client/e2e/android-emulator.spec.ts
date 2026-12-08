@@ -343,24 +343,6 @@ async function resumeAndroidApp(device: AndroidDevice): Promise<Page> {
 async function ensureSongsListView(page: Page) {
   await gotoAppPath(page, "/library/songs");
 
-  const mobileViewOptionsButton = page.getByRole("button", {
-    name: /view options/i,
-  });
-
-  if (
-    await mobileViewOptionsButton
-      .isVisible({ timeout: 3000 })
-      .catch(() => false)
-  ) {
-    await mobileViewOptionsButton.click();
-    await page.getByRole("button", { name: /^list$/i }).click();
-  } else {
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    if (await listViewButton.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await listViewButton.click();
-    }
-  }
-
   await expect(
     page.locator('[data-testid="song-row"], [data-testid="media-row"]').first(),
   ).toBeVisible({ timeout: 10000 });

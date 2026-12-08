@@ -1,5 +1,6 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -178,7 +179,7 @@ fun GenreDetailScreen(
         extraContent = {
             SongColumnsMenuRow(songColumns)
             SortSheetSection(
-                options = DETAIL_SONG_SORT_OPTIONS,
+                options = SortOptions.songs,
                 selectedKey = state.sort,
                 ascending = state.sortDir == SortDir.ASC,
                 onSelect = viewModel::selectSort,

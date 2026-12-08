@@ -1,5 +1,6 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -195,7 +196,8 @@ fun AlbumDetailScreen(
                         onPlay = { song, position -> viewModel.play(song.id, position) },
                         emptyMessage = if (state.filter.isBlank()) "No songs on this album" else "No songs match your filter",
                         index = { song, position -> song.track ?: (position + 1) },
-                        groupHeader = ::discHeader,
+                        // Disc headers only make sense in track order.
+                        groupHeader = if (state.sort == DEFAULT_ALBUM_SONG_SORT) ::discHeader else null,
                         columns = songColumns.visible,
                         redundantArtist = album?.artist,
                     )
@@ -222,7 +224,7 @@ fun AlbumDetailScreen(
             )
             SongColumnsMenuRow(songColumns)
             SortSheetSection(
-                options = DETAIL_SONG_SORT_OPTIONS,
+                options = SortOptions.albumSongs,
                 selectedKey = state.sort,
                 ascending = state.sortDir == SortDir.ASC,
                 onSelect = viewModel::selectSort,

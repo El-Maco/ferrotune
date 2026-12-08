@@ -1,5 +1,7 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -113,76 +115,9 @@ import com.ferrotune.core.network.generated.ArtistResponse
 import com.ferrotune.core.network.generated.GenreResponse
 import com.ferrotune.core.network.generated.SearchParams
 import com.ferrotune.core.network.readableMessage
-import com.ferrotune.feature.library.data.AlbumSort
-import com.ferrotune.feature.library.data.ArtistSort
-import com.ferrotune.feature.library.data.SongSort
-
-internal const val CUSTOM_SORT = "custom"
-
-private fun songSortOption(sort: SongSort, label: String) = SortOption(sort.apiValue, label)
-
-/**
- * Every song sort the server supports on song lists, in the web menu's order
- * (`song-list-toolbar.tsx`); the views below take the web view's subset.
- */
-private val TITLE_TO_YEAR = listOf(
-    songSortOption(SongSort.TITLE, "Title"),
-    songSortOption(SongSort.ARTIST, "Artist"),
-    songSortOption(SongSort.ALBUM, "Album"),
-    songSortOption(SongSort.YEAR, "Year"),
-)
-internal val PLAY_STAT_SORT_OPTIONS = listOf(
-    songSortOption(SongSort.PLAY_COUNT, "Play count"),
-    songSortOption(SongSort.PLAY_STARTS, "Play starts"),
-    songSortOption(SongSort.LISTENING_TIME, "Listening time"),
-    songSortOption(SongSort.RECENT_PLAYS, "Recent plays (30 days)"),
-    songSortOption(SongSort.RECENT_LISTENING_TIME, "Recent listening time (30 days)"),
-    songSortOption(SongSort.LIKES, "Likes"),
-    songSortOption(SongSort.LAST_PLAYED, "Last played"),
-    songSortOption(SongSort.DURATION, "Duration"),
-)
-
-/** Web library Songs tab. */
-internal val SONG_SORT_OPTIONS = TITLE_TO_YEAR +
-    songSortOption(SongSort.DATE_ADDED, "Date added") +
-    PLAY_STAT_SORT_OPTIONS
-
-/** Web favorites Songs tab. */
-internal val FAVORITE_SONG_SORT_OPTIONS = TITLE_TO_YEAR +
-    songSortOption(SongSort.GENRE, "Genre") +
-    songSortOption(SongSort.DATE_ADDED, "Date added") +
-    PLAY_STAT_SORT_OPTIONS +
-    songSortOption(SongSort.STARRED, "Favorited") +
-    songSortOption(SongSort.RATING, "Rating")
-
-/** Web song list toolbar (history, collection details, playlists). */
-internal val ALL_SONG_SORT_OPTIONS = TITLE_TO_YEAR +
-    songSortOption(SongSort.GENRE, "Genre") +
-    songSortOption(SongSort.DATE_ADDED, "Date added") +
-    PLAY_STAT_SORT_OPTIONS +
-    songSortOption(SongSort.BIT_RATE, "Bit rate") +
-    songSortOption(SongSort.FORMAT, "Format") +
-    songSortOption(SongSort.STARRED, "Favorited") +
-    songSortOption(SongSort.RATING, "Rating")
-
-internal val DETAIL_SONG_SORT_OPTIONS =
-    listOf(SortOption(CUSTOM_SORT, "Custom order")) + ALL_SONG_SORT_OPTIONS
-
-internal val ALBUM_SORT_OPTIONS = listOf(
-    SortOption(AlbumSort.NAME.apiValue, "Name"),
-    SortOption(AlbumSort.ARTIST.apiValue, "Artist"),
-    SortOption(AlbumSort.YEAR.apiValue, "Year"),
-    SortOption(AlbumSort.DATE_ADDED.apiValue, "Date added"),
-    SortOption(AlbumSort.SONG_COUNT.apiValue, "Song count"),
-    SortOption(AlbumSort.LAST_PLAYED.apiValue, "Last played"),
-)
-
-internal val ARTIST_SORT_OPTIONS = listOf(
-    SortOption(ArtistSort.NAME.apiValue, "Name"),
-    SortOption(ArtistSort.ALBUM_COUNT.apiValue, "Album count"),
-    SortOption(ArtistSort.SONG_COUNT.apiValue, "Song count"),
-    SortOption(ArtistSort.LAST_PLAYED.apiValue, "Last played"),
-)
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.ArtistSortField
+import com.ferrotune.core.network.generated.SongSortField
 
 private val LIBRARY_TABS = listOf(
     ChipTab("Albums", Icons.Filled.Album),
@@ -265,10 +200,7 @@ fun LibraryScreen(
                             onValueChange = viewModel::setFilter,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(
-                            onClick = { menuOpen = true },
-                            enabled = state.tab != LibraryTab.GENRES,
-                        ) {
+                        IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Filled.MoreHoriz, contentDescription = "Sort options")
                         }
                     }
@@ -344,9 +276,7 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.GENRES -> GenresGrid(
-                    genres = state.genres.filter {
-                        state.filter.isBlank() || it.value.contains(state.filter.trim(), ignoreCase = true)
-                    },
+                    genres = state.genres,
                     loading = state.genresLoading,
                     error = state.genresError,
                     gridState = genresGrid,
@@ -375,7 +305,7 @@ fun LibraryScreen(
         AdvancedFiltersSheet(
             filters = state.filters,
             scope = filterScope,
-            genres = state.genres.map { it.value },
+            genres = state.allGenres.map { it.value },
             onApply = viewModel::setFilters,
             onSaveSmartPlaylist = viewModel::saveAsSmartPlaylist,
             onDismiss = { filtersOpen = false },
@@ -469,10 +399,11 @@ private data class SortMenuState(
 )
 
 private fun LibraryUiState.sortMenuState(): SortMenuState = when (tab) {
-    LibraryTab.SONGS -> SortMenuState(SONG_SORT_OPTIONS, songSort.apiValue, songSortDir.isAscending())
-    LibraryTab.ALBUMS -> SortMenuState(ALBUM_SORT_OPTIONS, albumSort.apiValue, albumSortDir.isAscending())
-    LibraryTab.ARTISTS -> SortMenuState(ARTIST_SORT_OPTIONS, artistSort.apiValue, artistSortDir.isAscending())
-    LibraryTab.GENRES, LibraryTab.FILES -> SortMenuState(emptyList(), "", true)
+    LibraryTab.SONGS -> SortMenuState(SortOptions.librarySongs, songSort.apiValue, songSortDir.isAscending())
+    LibraryTab.ALBUMS -> SortMenuState(SortOptions.albums, albumSort.apiValue, albumSortDir.isAscending())
+    LibraryTab.ARTISTS -> SortMenuState(SortOptions.artists, artistSort.apiValue, artistSortDir.isAscending())
+    LibraryTab.GENRES -> SortMenuState(SortOptions.genres, genreSort.apiValue, genreSortDir.isAscending())
+    LibraryTab.FILES -> SortMenuState(emptyList(), "", true)
 }
 
 internal fun com.ferrotune.feature.library.data.SortDir.isAscending(): Boolean =

@@ -1,5 +1,11 @@
 package com.ferrotune.feature.library.data
 
+import com.ferrotune.core.network.generated.ArtistSortField
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.SongSortField
+import com.ferrotune.core.network.generated.GenreSortField
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.network.FerrotuneJson
 import com.ferrotune.core.network.ServerPreferences
 import com.ferrotune.core.network.mapState
@@ -12,33 +18,36 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
 data class LibrarySortConfig(
-    val songs: SortConfig = SortConfig(SongSort.TITLE.apiValue, SortDir.ASC.apiValue),
-    val albums: SortConfig = SortConfig(AlbumSort.NAME.apiValue, SortDir.ASC.apiValue),
-    val artists: SortConfig = SortConfig(ArtistSort.NAME.apiValue, SortDir.ASC.apiValue),
+    val songs: SortConfig = SortConfig(SongSortField.NAME.apiValue, SortDir.ASC.apiValue),
+    val albums: SortConfig = SortConfig(AlbumSortField.NAME.apiValue, SortDir.ASC.apiValue),
+    val artists: SortConfig = SortConfig(ArtistSortField.NAME.apiValue, SortDir.ASC.apiValue),
+    val genres: SortConfig = SortConfig(GenreSortField.NAME.apiValue, SortDir.ASC.apiValue),
 ) {
-    fun songSort(): SongSort = SongSort.entries.firstOrNull { it.apiValue == songs.field }
-        ?: SongSort.TITLE
+    fun songSort(): SongSortField = sortFieldOf<SongSortField>(songs.field)
+        ?: SongSortField.NAME
     fun songDir(): SortDir = SortDir.entries.firstOrNull { it.apiValue == songs.direction }
         ?: SortDir.ASC
-    fun albumSort(): AlbumSort = AlbumSort.entries.firstOrNull { it.apiValue == albums.field }
-        ?: AlbumSort.NAME
+    fun albumSort(): AlbumSortField = sortFieldOf<AlbumSortField>(albums.field)
+        ?: AlbumSortField.NAME
     fun albumDir(): SortDir = SortDir.entries.firstOrNull { it.apiValue == albums.direction }
         ?: SortDir.ASC
-    fun artistSort(): ArtistSort = ArtistSort.entries.firstOrNull { it.apiValue == artists.field }
-        ?: ArtistSort.NAME
+    fun artistSort(): ArtistSortField = sortFieldOf<ArtistSortField>(artists.field)
+        ?: ArtistSortField.NAME
     fun artistDir(): SortDir = SortDir.entries.firstOrNull { it.apiValue == artists.direction }
         ?: SortDir.ASC
+    fun genreSort(): GenreSortField = sortFieldOf<GenreSortField>(genres.field) ?: GenreSortField.NAME
+    fun genreDir(): SortDir = SortDir.fromApiValue(genres.direction) ?: SortDir.ASC
 }
 
 data class SortConfig(val field: String, val direction: String)
 
 /**
- * Server-synced library view preferences (per-tab sort field and direction),
+ * Server-synced library view preferences (per-tab sort field and direction
+ * for songs, albums, artists and genres),
  * stored as JSON under the native-only `library-sort-native` preference key.
  *
- * The shared `library-sort` key is owned by the web/Tauri client, which stores
- * a single `{field, direction}` config there; writing the per-tab shape to it
- * would break that client's sort state.
+ * The web client keeps one key per tab (`library-song-sort`, …), so the
+ * native app keeps its own per-tab object here.
  */
 @Singleton
 class LibraryViewPreferencesRepository @Inject constructor(
@@ -55,20 +64,25 @@ class LibraryViewPreferencesRepository @Inject constructor(
         return sort.value
     }
 
-    suspend fun setSongSort(sort: SongSort, direction: SortDir) {
+    suspend fun setSongSort(sort: SongSortField, direction: SortDir) {
         persist(this.sort.value.copy(songs = SortConfig(sort.apiValue, direction.apiValue)))
     }
 
-    suspend fun setAlbumSort(sort: AlbumSort, direction: SortDir) {
+    suspend fun setAlbumSort(sort: AlbumSortField, direction: SortDir) {
         persist(this.sort.value.copy(albums = SortConfig(sort.apiValue, direction.apiValue)))
     }
 
-    suspend fun setArtistSort(sort: ArtistSort, direction: SortDir) {
+    suspend fun setArtistSort(sort: ArtistSortField, direction: SortDir) {
         persist(this.sort.value.copy(artists = SortConfig(sort.apiValue, direction.apiValue)))
     }
 
+    suspend fun setGenreSort(sort: GenreSortField, direction: SortDir) {
+        persist(this.sort.value.copy(genres = SortConfig(sort.apiValue, direction.apiValue)))
+    }
+
+    /** Best-effort server write: a failed one (offline) keeps the choice for this session. */
     private suspend fun persist(config: LibrarySortConfig) {
-        preferences.set(PREFERENCE_KEY, JsonPrimitive(encode(config)))
+        runCatching { preferences.set(PREFERENCE_KEY, JsonPrimitive(encode(config))) }
     }
 
     private fun encode(config: LibrarySortConfig): String = JsonObject(
@@ -76,6 +90,7 @@ class LibraryViewPreferencesRepository @Inject constructor(
             "songs" to encodeSort(config.songs),
             "albums" to encodeSort(config.albums),
             "artists" to encodeSort(config.artists),
+            "genres" to encodeSort(config.genres),
         ),
     ).toString()
 
@@ -89,9 +104,10 @@ class LibraryViewPreferencesRepository @Inject constructor(
     private fun parse(raw: String): LibrarySortConfig? = runCatching {
         val root = FerrotuneJson.parseToJsonElement(raw).jsonObject
         LibrarySortConfig(
-            songs = decodeSort(root["songs"]?.jsonObject, SongSort.TITLE.apiValue),
-            albums = decodeSort(root["albums"]?.jsonObject, AlbumSort.NAME.apiValue),
-            artists = decodeSort(root["artists"]?.jsonObject, ArtistSort.NAME.apiValue),
+            songs = decodeSort(root["songs"]?.jsonObject, SongSortField.NAME.apiValue),
+            albums = decodeSort(root["albums"]?.jsonObject, AlbumSortField.NAME.apiValue),
+            artists = decodeSort(root["artists"]?.jsonObject, ArtistSortField.NAME.apiValue),
+            genres = decodeSort(root["genres"]?.jsonObject, GenreSortField.NAME.apiValue),
         )
     }.getOrNull()
 

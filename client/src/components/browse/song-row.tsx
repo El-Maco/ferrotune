@@ -4,6 +4,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { Check, Shuffle, Ban, Music, Heart } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Song } from "@/lib/api/types";
+import type { ColumnVisibility } from "@/lib/store/ui";
 import { getClient } from "@/lib/api/client";
 import { formatDuration, formatDate } from "@/lib/utils/format";
 import {
@@ -139,6 +140,27 @@ export interface QueueSource {
   filters?: Record<string, unknown>;
   /** Sort configuration */
   sort?: { field: string; direction: string };
+}
+
+/** The `SongRow` column props for a list's column visibility. */
+export function songColumnProps(columns: ColumnVisibility) {
+  return {
+    showArtist: columns.artist,
+    showAlbum: columns.album,
+    showDuration: columns.duration,
+    showPlayCount: columns.playCount,
+    showPlayStarts: columns.playStarts,
+    showListeningTime: columns.listeningTime,
+    showLikes: columns.likes,
+    showYear: columns.year,
+    showDateAdded: columns.dateAdded,
+    showLastPlayed: columns.lastPlayed,
+    showStarred: columns.starred,
+    showGenre: columns.genre,
+    showBitRate: columns.bitRate,
+    showFormat: columns.format,
+    showRating: columns.rating,
+  } satisfies Partial<SongRowProps>;
 }
 
 interface SongRowProps {

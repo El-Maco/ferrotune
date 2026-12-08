@@ -1,5 +1,6 @@
 package com.ferrotune.feature.playlists.ui
 
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -229,7 +230,7 @@ fun SmartPlaylistDetailScreen(
             )
             SongColumnsMenuRow(songColumns)
             SortSheetSection(
-                options = smartPlaylistSortOptions,
+                options = SortOptions.smartPlaylistSongs,
                 selectedKey = state.sort,
                 ascending = state.sortDir == "asc",
                 onSelect = viewModel::selectSort,

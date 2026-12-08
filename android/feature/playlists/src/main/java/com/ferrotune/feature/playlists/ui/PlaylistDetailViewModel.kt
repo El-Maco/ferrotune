@@ -19,7 +19,10 @@ import com.ferrotune.core.network.generated.PlaylistSongsResponse
 import com.ferrotune.core.network.generated.ShareEntry
 import com.ferrotune.core.network.generated.ShareableUser
 import com.ferrotune.core.network.ViewSortConfig
-import com.ferrotune.core.network.ViewSortKey
+import com.ferrotune.core.network.KeyedViewSortKey
+import com.ferrotune.core.network.SORT_ASC
+import com.ferrotune.core.network.defaultSortDirection
+import com.ferrotune.core.actions.SortOptions
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.core.network.paging.DEFAULT_PAGE_SIZE
 import com.ferrotune.feature.playlists.data.PlaylistRepository
@@ -37,6 +40,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+
+/** Playlists and smart playlists open in their own order until a sort is chosen for that one. */
+internal val PLAYLIST_ORDER = ViewSortConfig(PlaylistRepository.PLAYLIST_SORT_CUSTOM, SORT_ASC)
 
 data class PlaylistDetailUiState(
     val playlist: PlaylistSongsResponse? = null,
@@ -101,14 +108,11 @@ class PlaylistDetailViewModel @Inject constructor(
         load()
         viewModelScope.launch {
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
-            val stored = viewSortPreferences.config(
-                ViewSortKey.PLAYLIST_DETAIL,
-                ViewSortConfig(PlaylistRepository.PLAYLIST_SORT_CUSTOM, "asc"),
-            )
+            val stored = viewSortPreferences.config(KeyedViewSortKey.PLAYLIST, playlistId, PLAYLIST_ORDER)
             state.update {
                 it.copy(
                     sort = stored.field.takeIf { field ->
-                        playlistSortOptions.any { it.key == field }
+                        SortOptions.playlistSongs.any { it.key == field }
                     } ?: PlaylistRepository.PLAYLIST_SORT_CUSTOM,
                     sortDir = stored.direction.takeIf { direction ->
                         direction == "asc" || direction == "desc"
@@ -135,7 +139,7 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     fun selectSort(sort: String) {
-        state.update { it.copy(sort = sort) }
+        state.update { it.copy(sort = sort, sortDir = defaultSortDirection(sort)) }
         persistSort()
     }
 
@@ -153,9 +157,10 @@ class PlaylistDetailViewModel @Inject constructor(
         val current = state.value
         viewModelScope.launch {
             viewSortPreferences.setSort(
-                ViewSortKey.PLAYLIST_DETAIL,
-                current.sort,
-                current.sortDir,
+                KeyedViewSortKey.PLAYLIST,
+                playlistId,
+                ViewSortConfig(current.sort, current.sortDir),
+                PLAYLIST_ORDER,
             )
         }
     }

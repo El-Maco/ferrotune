@@ -1842,9 +1842,6 @@ test.describe.serial("Multi-Session Playback", () => {
 
     // Navigate to songs library and add a song to queue via context menu
     await page.goto("/library/songs");
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const songRow = page.locator('[data-testid="song-row"]').first();

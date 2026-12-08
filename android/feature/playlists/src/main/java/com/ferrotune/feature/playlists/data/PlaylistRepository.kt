@@ -7,6 +7,9 @@ import com.ferrotune.core.network.dto.MovePlaylistRequest
 import com.ferrotune.core.network.dto.ReorderPlaylistRequest
 import com.ferrotune.core.network.dto.SmartPlaylistSongsParams
 import com.ferrotune.core.network.dto.UpdateFolderRequest
+import com.ferrotune.core.network.generated.PlaylistsSortField
+import com.ferrotune.core.network.apiValue
+import com.ferrotune.core.network.generated.PlaylistBrowseResponse
 import com.ferrotune.core.network.generated.AddPlaylistSongsRequest
 import com.ferrotune.core.network.generated.CreateSmartPlaylistRequest
 import com.ferrotune.core.network.generated.CreateSmartPlaylistResponse
@@ -47,6 +50,14 @@ class PlaylistRepository @Inject constructor(
     private val apiProvider: FerrotuneApiProvider,
 ) {
     suspend fun folders(): PlaylistFoldersResponse = apiProvider.requireApi().playlistFolders()
+
+    /** One folder level ([folderId] null for the root), filtered and sorted by the server. */
+    suspend fun browse(
+        folderId: String?,
+        filter: String?,
+        sort: PlaylistsSortField,
+        sortDir: String,
+    ): PlaylistBrowseResponse = apiProvider.requireApi().browsePlaylists(folderId, filter, sort.apiValue, sortDir)
 
     suspend fun recentlyPlayed(): RecentPlaylistsResponse =
         apiProvider.requireApi().recentlyPlayedPlaylists()

@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import type { GenreSortField } from "./generated/GenreSortField";
 import type { PlaylistFoldersResponse } from "./generated/PlaylistFoldersResponse";
 import type { OidcConfigResponse } from "./generated/OidcConfigResponse";
 import type { PlaylistBrowseResponse } from "./generated/PlaylistBrowseResponse";
@@ -574,10 +575,18 @@ export class FerrotuneClient {
     return this.request<FerrotuneSimilarSongsResponse>(endpoint);
   }
 
-  /** Genres, optionally filtered by name on the server. */
-  async getGenres(params?: { filter?: string }): Promise<GenresResponse> {
+  /** Genres, optionally filtered by name and sorted on the server. */
+  async getGenres(params?: {
+    filter?: string;
+    sort?: GenreSortField;
+    sortDir?: "asc" | "desc";
+  }): Promise<GenresResponse> {
     return this.request<GenresResponse>(
-      buildEndpoint("/api/genres", { filter: params?.filter || undefined }),
+      buildEndpoint("/api/genres", {
+        filter: params?.filter || undefined,
+        sort: params?.sort,
+        sortDir: params?.sortDir,
+      }),
     );
   }
 

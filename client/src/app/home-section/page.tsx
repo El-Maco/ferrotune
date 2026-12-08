@@ -52,12 +52,20 @@ import {
 } from "@/components/shared/song-list-header";
 import { SongListToolbar } from "@/components/shared/song-list-toolbar";
 import { MediaListToolbar } from "@/components/shared/media-list-toolbar";
+import { useKeyedSort } from "@/lib/hooks/use-keyed-sort";
+import {
+  HOME_ALBUM_SORT_OPTIONS,
+  SONG_SORT_OPTIONS,
+  type SortOption,
+} from "@/lib/sorting";
 import type { Album, Song } from "@/lib/api/types";
 import type { ContinueListeningEntry } from "@/lib/api/generated/ContinueListeningEntry";
 import {
   homeAlbumColumnVisibilityAtom,
   homeSongColumnVisibilityAtom,
+  homeSectionSortsAtom,
   type SortConfig,
+  type SortField,
 } from "@/lib/store/ui";
 
 const PAGE_SIZE = 50;
@@ -106,10 +114,40 @@ function getContinueListeningSourceIcon(
   }
 }
 
-const continueListeningSortOptions = [
-  { value: "lastPlayed" as const, label: "Last Played" },
-  { value: "name" as const, label: "Name" },
+const continueListeningSortOptions: SortOption[] = [
+  { value: "lastPlayed", label: "Last Played" },
+  { value: "name", label: "Name" },
 ];
+
+/**
+ * The sorts forgotten favorites take (`ForgottenFavoriteSort` on the server);
+ * "recommended" is the section's seeded shuffle.
+ */
+const FORGOTTEN_FAVORITES_SORT_FIELDS: ReadonlySet<SortField> =
+  new Set<SortField>([
+    "name",
+    "artist",
+    "album",
+    "year",
+    "duration",
+    "dateAdded",
+    "playCount",
+    "lastPlayed",
+  ]);
+
+function songSectionSortOptions(
+  queueSourceType: string,
+): readonly SortOption[] {
+  if (queueSourceType === "forgottenFavorites") {
+    return [
+      { value: "recommended", label: "Shuffled" },
+      ...SONG_SORT_OPTIONS.filter((option) =>
+        FORGOTTEN_FAVORITES_SORT_FIELDS.has(option.value),
+      ),
+    ];
+  }
+  return SONG_SORT_OPTIONS;
+}
 
 type HomeSectionConfig =
   | {
@@ -526,7 +564,9 @@ export default function HomeSectionPage() {
     homeAlbumColumnVisibilityAtom,
   );
   const [filter, setFilter] = useState("");
-  const [sortConfig, setSortConfig] = useState<SortConfig>(() =>
+  const [sortConfig, setSortConfig] = useKeyedSort(
+    homeSectionSortsAtom,
+    section?.id,
     getDefaultSortConfig(section),
   );
   const mostPlayedRecentlyDays = getPositiveNumberParam(
@@ -576,7 +616,6 @@ export default function HomeSectionPage() {
       mostPlayedRecentlyDays,
     );
     setFilter("");
-    setSortConfig(getDefaultSortConfig(getHomeSectionConfig(sectionId)));
   }, [
     sectionId,
     mostPlayedRecentlyDays,
@@ -953,11 +992,12 @@ export default function HomeSectionPage() {
         filterPlaceholder={`Filter ${section.title.toLowerCase()}...`}
         sortConfig={sortConfig}
         onSortChange={setSortConfig}
+        sortOptions={songSectionSortOptions(section.queueSourceType)}
+        defaultSort={getDefaultSortConfig(section)}
+        // Similar tracks keep the similarity order the server computed
+        showSort={section.queueSourceType !== "similarTracks"}
         columnVisibility={songColumnVisibility}
         onColumnVisibilityChange={setSongColumnVisibility}
-        viewMode={LIST_VIEW}
-        onViewModeChange={() => undefined}
-        showViewMode={false}
       />
     ) : section.kind === "album" ? (
       <MediaListToolbar
@@ -976,7 +1016,11 @@ export default function HomeSectionPage() {
           }
         }}
         showViewMode={false}
-        showRecommendedSort={section.albumListType === "random"}
+        sortOptions={HOME_ALBUM_SORT_OPTIONS.filter(
+          (option) =>
+            option.value !== "recommended" ||
+            section.albumListType === "random",
+        )}
       />
     ) : (
       <SongListToolbar
@@ -985,13 +1029,8 @@ export default function HomeSectionPage() {
         filterPlaceholder="Filter continue listening..."
         sortConfig={sortConfig}
         onSortChange={setSortConfig}
-        columnVisibility={songColumnVisibility}
-        onColumnVisibilityChange={setSongColumnVisibility}
-        viewMode={LIST_VIEW}
-        onViewModeChange={() => undefined}
-        showColumns={false}
-        showViewMode={false}
-        sortOptionsOverride={continueListeningSortOptions}
+        sortOptions={continueListeningSortOptions}
+        defaultSort={getDefaultSortConfig(section)}
       />
     );
 

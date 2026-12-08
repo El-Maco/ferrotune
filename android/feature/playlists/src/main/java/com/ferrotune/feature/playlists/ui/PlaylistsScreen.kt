@@ -1,5 +1,9 @@
 package com.ferrotune.feature.playlists.ui
 
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.apiValue
+import com.ferrotune.core.network.generated.PlaylistsSortField
+import com.ferrotune.core.network.sortFieldOf
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -69,7 +73,6 @@ import com.ferrotune.core.designsystem.components.MediaCardSkeleton
 import com.ferrotune.core.designsystem.components.MediaGridMinCellWidth
 import com.ferrotune.core.designsystem.components.MediaRow
 import com.ferrotune.core.designsystem.components.PinnedActionBar
-import com.ferrotune.core.designsystem.components.SortOption
 import com.ferrotune.core.designsystem.components.SortSheetSection
 import com.ferrotune.core.designsystem.components.ViewModeSheetSection
 import com.ferrotune.core.designsystem.components.bleedHorizontal
@@ -129,6 +132,7 @@ fun PlaylistsScreen(
     var folderMenu by remember { mutableStateOf<PlaylistFolderNode?>(null) }
     val collectionMenu = rememberCollectionMenuState()
     val items = state.browserItems()
+    val listingLoading = state.loading || (state.listing == null && state.error == null)
     val path = state.tree.folderPath(state.currentFolderId)
     val currentFolder = path.lastOrNull()
 
@@ -174,7 +178,7 @@ fun PlaylistsScreen(
                     DetailHeader(
                         title = currentFolder?.name ?: "Playlists",
                         label = if (currentFolder != null) "Folder" else "Collection",
-                        meta = if (state.loading && items.isEmpty()) {
+                        meta = if (listingLoading && items.isEmpty()) {
                             null
                         } else {
                             playlistsSummary(state, items)
@@ -198,7 +202,7 @@ fun PlaylistsScreen(
             }
 
             when {
-                state.loading && items.isEmpty() -> items(9, key = { "skeleton-$it" }) { MediaCardSkeleton() }
+                listingLoading && items.isEmpty() -> items(9, key = { "skeleton-$it" }) { MediaCardSkeleton() }
 
                 state.error != null && items.isEmpty() -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                     ErrorState(message = state.error!!, onRetry = viewModel::load)
@@ -354,10 +358,10 @@ fun PlaylistsScreen(
             extraContent = {
                 ViewModeSheetSection(isList = asList, onSelect = viewModel::setListMode)
                 SortSheetSection(
-                    options = PlaylistsSort.entries.map { SortOption(it.name, it.label) },
-                    selectedKey = state.sort.name,
+                    options = SortOptions.playlists,
+                    selectedKey = state.sort.apiValue,
                     ascending = state.ascending,
-                    onSelect = { viewModel.selectSort(PlaylistsSort.valueOf(it)) },
+                    onSelect = { key -> sortFieldOf<PlaylistsSortField>(key)?.let(viewModel::selectSort) },
                     onToggleDirection = viewModel::toggleSortDirection,
                 )
             },

@@ -22,8 +22,13 @@ import {
 } from "lucide-react";
 import {
   albumViewModeAtom,
+  artistViewModeAtom,
+  genreViewModeAtom,
   libraryFilterAtom,
-  librarySortAtom,
+  librarySongSortAtom,
+  libraryAlbumSortAtom,
+  libraryArtistSortAtom,
+  libraryGenreSortAtom,
   columnVisibilityAtom,
   advancedFiltersAtom,
   hasActiveFiltersAtom,
@@ -32,7 +37,9 @@ import {
   libraryAlbumColumnVisibilityAtom,
   libraryArtistColumnVisibilityAtom,
   libraryGenreColumnVisibilityAtom,
+  type SortConfig,
   type SortField,
+  type ViewMode,
   type FilesSortField,
   type ColumnVisibility,
   type AlbumColumnVisibility,
@@ -74,6 +81,16 @@ import {
   DrawerMenuLabel,
 } from "@/components/shared/drawer-menu";
 import { cn } from "@/lib/utils";
+import {
+  ALBUM_SORT_OPTIONS,
+  ARTIST_SORT_OPTIONS,
+  defaultSortDirection,
+  GENRE_SORT_OPTIONS,
+  LIBRARY_SONG_SORT_OPTIONS,
+  nextSortConfig,
+  sortHasDirection,
+  type SortOption,
+} from "@/lib/sorting";
 import { isOfflineModeAtom } from "@/lib/store/downloads";
 
 const tabs = [
@@ -82,23 +99,6 @@ const tabs = [
   { href: "/library/songs", icon: Music, label: "Songs" },
   { href: "/library/genres", icon: Tag, label: "Genres" },
   { href: "/library/files", icon: FolderOpen, label: "Files" },
-];
-
-const sortOptions: { value: SortField; label: string }[] = [
-  { value: "recommended", label: "Recommended" },
-  { value: "name", label: "Title" },
-  { value: "artist", label: "Artist" },
-  { value: "album", label: "Album" },
-  { value: "year", label: "Year" },
-  { value: "dateAdded", label: "Date Added" },
-  { value: "playCount", label: "Play Count" },
-  { value: "playStarts", label: "Play Starts" },
-  { value: "listeningTime", label: "Listening Time" },
-  { value: "recentPlays", label: "Recent Plays (30 days)" },
-  { value: "recentListeningTime", label: "Recent Listening Time (30 days)" },
-  { value: "likes", label: "Likes" },
-  { value: "lastPlayed", label: "Last Played" },
-  { value: "duration", label: "Duration" },
 ];
 
 const filesSortOptions: { value: FilesSortField; label: string }[] = [
@@ -181,9 +181,14 @@ export default function LibraryLayout({
 }) {
   const { pathname } = useLocation();
   const [searchParams] = useSearchParams();
-  const [viewMode, setViewMode] = useAtom(albumViewModeAtom);
+  const [albumViewMode, setAlbumViewMode] = useAtom(albumViewModeAtom);
+  const [artistViewMode, setArtistViewMode] = useAtom(artistViewModeAtom);
+  const [genreViewMode, setGenreViewMode] = useAtom(genreViewModeAtom);
   const [filter, setFilter] = useAtom(libraryFilterAtom);
-  const [sortConfig, setSortConfig] = useAtom(librarySortAtom);
+  const [songSort, setSongSort] = useAtom(librarySongSortAtom);
+  const [albumSort, setAlbumSort] = useAtom(libraryAlbumSortAtom);
+  const [artistSort, setArtistSort] = useAtom(libraryArtistSortAtom);
+  const [genreSort, setGenreSort] = useAtom(libraryGenreSortAtom);
   const [columnVisibility, setColumnVisibility] = useAtom(columnVisibilityAtom);
   const [albumColumnVisibility, setAlbumColumnVisibility] = useAtom(
     libraryAlbumColumnVisibilityAtom,
@@ -328,16 +333,44 @@ export default function LibraryLayout({
     return <>{children}</>;
   }
 
+  // Each tab keeps its own sort and grid/list choice; songs are always a list
+  // and files have their own controls.
+  const tabSort: {
+    config: SortConfig;
+    set: (config: SortConfig) => void;
+    options: readonly SortOption[];
+  } | null = isSongsTab
+    ? { config: songSort, set: setSongSort, options: LIBRARY_SONG_SORT_OPTIONS }
+    : isAlbumsTab
+      ? { config: albumSort, set: setAlbumSort, options: ALBUM_SORT_OPTIONS }
+      : isArtistsTab
+        ? {
+            config: artistSort,
+            set: setArtistSort,
+            options: ARTIST_SORT_OPTIONS,
+          }
+        : isGenresTab
+          ? {
+              config: genreSort,
+              set: setGenreSort,
+              options: GENRE_SORT_OPTIONS,
+            }
+          : null;
+  const tabView: [ViewMode, (mode: ViewMode) => void] | null = isAlbumsTab
+    ? [albumViewMode, setAlbumViewMode]
+    : isArtistsTab
+      ? [artistViewMode, setArtistViewMode]
+      : isGenresTab
+        ? [genreViewMode, setGenreViewMode]
+        : null;
+  const viewMode = tabView?.[0];
+  const setViewMode = (mode: ViewMode) => tabView?.[1](mode);
+  // Songs always show columns; other tabs only in list view
+  const showListColumns = isSongsTab || viewMode === "list";
+
   const handleSort = (field: SortField) => {
-    if (sortConfig.field === field) {
-      // Toggle direction
-      setSortConfig({
-        field,
-        direction: sortConfig.direction === "asc" ? "desc" : "asc",
-      });
-    } else {
-      setSortConfig({ field, direction: "asc" });
-    }
+    if (!tabSort) return;
+    tabSort.set(nextSortConfig(tabSort.config, field));
   };
 
   const handleFilesSort = (field: FilesSortField) => {
@@ -348,7 +381,7 @@ export default function LibraryLayout({
         direction: filesSortConfig.direction === "asc" ? "desc" : "asc",
       });
     } else {
-      setFilesSortConfig({ field, direction: "asc" });
+      setFilesSortConfig({ field, direction: defaultSortDirection(field) });
     }
   };
 
@@ -387,7 +420,7 @@ export default function LibraryLayout({
     }));
   };
 
-  const SortIcon = sortConfig.direction === "asc" ? ArrowUp : ArrowDown;
+  const SortIcon = tabSort?.config.direction === "asc" ? ArrowUp : ArrowDown;
   const FilesSortIcon =
     filesSortConfig.direction === "asc" ? ArrowUp : ArrowDown;
 
@@ -473,7 +506,7 @@ export default function LibraryLayout({
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
-              ) : !isFilesTab ? (
+              ) : tabSort ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -488,16 +521,19 @@ export default function LibraryLayout({
                   <DropdownMenuContent align="end" className="w-48">
                     <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                     <DropdownMenuSeparator />
-                    {sortOptions.map((option) => (
+                    {tabSort.options.map((option) => (
                       <DropdownMenuItem
                         key={option.value}
                         onClick={() => handleSort(option.value)}
                         className="flex items-center justify-between"
                       >
                         <span>{option.label}</span>
-                        {sortConfig.field === option.value && (
-                          <SortIcon className="w-4 h-4 text-primary" />
-                        )}
+                        {tabSort.config.field === option.value &&
+                          (sortHasDirection(option.value) ? (
+                            <SortIcon className="w-4 h-4 text-primary" />
+                          ) : (
+                            <Check className="w-4 h-4 text-primary" />
+                          ))}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
@@ -539,7 +575,7 @@ export default function LibraryLayout({
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
-              ) : viewMode === "list" && !isFilesTab ? (
+              ) : showListColumns ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -598,8 +634,8 @@ export default function LibraryLayout({
                 </DropdownMenu>
               ) : null}
 
-              {/* View mode buttons - hidden on Files tab (always uses list view) */}
-              {!isFilesTab && (
+              {/* View mode buttons - songs and files are always lists */}
+              {tabView && (
                 <>
                   <Button
                     variant={viewMode === "grid" ? "secondary" : "ghost"}
@@ -682,23 +718,26 @@ export default function LibraryLayout({
                       ))}
                     </DrawerMenuCollapsibleContent>
                   </DrawerMenuCollapsible>
-                ) : !isFilesTab ? (
+                ) : tabSort ? (
                   <DrawerMenuCollapsible>
                     <DrawerMenuCollapsibleTrigger>
                       <ArrowUpDown className="w-4 h-4" />
                       Sort
                     </DrawerMenuCollapsibleTrigger>
                     <DrawerMenuCollapsibleContent>
-                      {sortOptions.map((option) => (
+                      {tabSort.options.map((option) => (
                         <DrawerMenuItem
                           key={option.value}
                           onClick={() => handleSort(option.value)}
                           className="flex items-center justify-between"
                         >
                           <span>{option.label}</span>
-                          {sortConfig.field === option.value && (
-                            <SortIcon className="w-4 h-4 text-primary" />
-                          )}
+                          {tabSort.config.field === option.value &&
+                            (sortHasDirection(option.value) ? (
+                              <SortIcon className="w-4 h-4 text-primary" />
+                            ) : (
+                              <Check className="w-4 h-4 text-primary" />
+                            ))}
                         </DrawerMenuItem>
                       ))}
                     </DrawerMenuCollapsibleContent>
@@ -732,7 +771,7 @@ export default function LibraryLayout({
                       ))}
                     </DrawerMenuCollapsibleContent>
                   </DrawerMenuCollapsible>
-                ) : viewMode === "list" && !isFilesTab ? (
+                ) : showListColumns ? (
                   <DrawerMenuCollapsible>
                     <DrawerMenuCollapsibleTrigger>
                       <Columns className="w-4 h-4" />
@@ -789,8 +828,8 @@ export default function LibraryLayout({
                   </DrawerMenuCollapsible>
                 ) : null}
 
-                {/* View mode - hidden on Files tab */}
-                {!isFilesTab && (
+                {/* View mode - songs and files are always lists */}
+                {tabView && (
                   <>
                     <DrawerMenuSeparator />
                     <DrawerMenuLabel>View</DrawerMenuLabel>

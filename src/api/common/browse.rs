@@ -1,4 +1,5 @@
 use crate::api::common::models::*;
+use crate::api::common::sort_fields::GenreSortField;
 use crate::api::common::starring::{get_ratings_map, get_starred_map};
 use crate::api::common::utils::{
     format_datetime_iso, format_datetime_iso_ms, get_content_type_for_format,
@@ -195,6 +196,8 @@ pub async fn get_genres_logic(
     database: &crate::db::Database,
     user_id: i64,
     filter: Option<&str>,
+    sort: Option<GenreSortField>,
+    descending: bool,
 ) -> crate::error::Result<GenresList> {
     let genres = crate::db::repo::browse::list_genres_for_user(database, user_id).await?;
     let needle = filter
@@ -215,6 +218,21 @@ pub async fn get_genres_logic(
             album_count: r.album_count,
         })
         .collect();
+    let mut json_genres = json_genres;
+    json_genres.sort_by(|a, b| {
+        let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let primary = match sort {
+            Some(GenreSortField::SongCount) => a.song_count.cmp(&b.song_count),
+            Some(GenreSortField::AlbumCount) => a.album_count.cmp(&b.album_count),
+            Some(GenreSortField::Name) | None => by_name(),
+        };
+        let primary = if descending {
+            primary.reverse()
+        } else {
+            primary
+        };
+        primary.then_with(by_name)
+    });
 
     Ok(GenresList { genre: json_genres })
 }

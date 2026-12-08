@@ -2,6 +2,10 @@ package com.ferrotune.feature.playlists.ui
 
 import com.ferrotune.core.actions.UserMessages
 import com.ferrotune.core.network.ViewModePreferencesRepository
+import com.ferrotune.core.network.ViewSortPreferencesRepository
+import com.ferrotune.core.network.generated.PlaylistBrowseItem
+import com.ferrotune.core.network.generated.PlaylistBrowseResponse
+import com.ferrotune.core.network.generated.PlaylistsSortField
 import com.ferrotune.core.network.generated.GetPreferenceResponse
 import com.ferrotune.core.network.generated.PlaylistFolderResponse
 import com.ferrotune.core.network.generated.PlaylistFoldersResponse
@@ -40,6 +44,28 @@ private class FakeBrowseApi(
 
     override suspend fun smartPlaylists() = SmartPlaylistsResponse(emptyList())
 
+    /** folderId, filter, sort, sortDir of every browse request. */
+    val browseCalls = mutableListOf<List<String?>>()
+
+    /** The server's listing; by default the folder level's folders and playlists as stored. */
+    var browse: (folderId: String?) -> PlaylistBrowseResponse = { folderId ->
+        PlaylistBrowseResponse(
+            folders = folders.filter { it.parentId == folderId },
+            items = playlists.filter { it.folderId == folderId }
+                .map { PlaylistBrowseItem(playlist = it, smartPlaylist = null) },
+        )
+    }
+
+    override suspend fun browsePlaylists(
+        folderId: String?,
+        filter: String?,
+        sort: String?,
+        sortDir: String?,
+    ): PlaylistBrowseResponse {
+        browseCalls += listOf(folderId, filter, sort, sortDir)
+        return browse(folderId)
+    }
+
     val savedPreferences = mutableMapOf<String, JsonElement>()
 
     override suspend fun preferences() = PreferencesResponse(accentColor = "rust", preferences = savedPreferences.toMap())
@@ -53,9 +79,11 @@ private class FakeBrowseApi(
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaylistsViewModelTest {
 
+    private val dispatcher = UnconfinedTestDispatcher()
+
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(dispatcher)
     }
 
     @After
@@ -99,6 +127,7 @@ class PlaylistsViewModelTest {
         sessionStarter = starter,
         messages = UserMessages(),
         viewModePreferences = ViewModePreferencesRepository(testServerPreferences(api)),
+        viewSortPreferences = ViewSortPreferencesRepository(testServerPreferences(api)),
     )
 
     @Test
@@ -180,66 +209,60 @@ class PlaylistsViewModelTest {
     }
 
     @Test
-    fun `browser lists folders first, then playlists filtered and sorted by name`() {
-        val viewModel = viewModel(
-            FakeBrowseApi(
-                folders = listOf(folder("f", name = "Zeta folder")),
-                playlists = listOf(playlist("2", "beta"), playlist("1", "Alpha"), playlist("3", "Gamma")),
-            ),
+    fun `browser shows the server's listing for the open folder, folders first`() {
+        val api = FakeBrowseApi(
+            folders = listOf(folder("f", name = "Zeta folder"), folder("sub", parentId = "f")),
+            playlists = listOf(playlist("2", "beta"), playlist("1", "Alpha"), playlist("3", "inner", folderId = "f")),
         )
+        val viewModel = viewModel(api)
 
+        // The server's order, not a local one.
         assertEquals(
-            listOf("folder-f", "playlist-1", "playlist-2", "playlist-3"),
+            listOf("folder-f", "playlist-2", "playlist-1"),
             viewModel.uiState.value.browserItems().map { it.key },
         )
+        assertEquals(listOf(null, null, "name", "asc"), api.browseCalls.last())
 
-        viewModel.setFilter("a")
-        viewModel.toggleSortDirection()
-
+        viewModel.openFolder("f")
         assertEquals(
-            listOf("folder-f", "playlist-3", "playlist-2", "playlist-1"),
+            listOf("folder-sub", "playlist-3"),
             viewModel.uiState.value.browserItems().map { it.key },
         )
+        assertEquals(listOf("f", null, "name", "asc"), api.browseCalls.last())
     }
 
     @Test
-    fun `filter finds playlists and folders inside folders below the open one`() {
-        val viewModel = viewModel(
-            FakeBrowseApi(
-                folders = listOf(
-                    folder("games", name = "Games"),
-                    folder("old", name = "Old nintendo", parentId = "games"),
-                    folder("other", name = "Other"),
-                ),
-                playlists = listOf(
-                    playlist("root", "Nintendo hits"),
-                    playlist("nested", "nintendo", folderId = "games"),
-                    playlist("deep", "Nintendo 64", folderId = "old"),
-                    playlist("skip", "Sega", folderId = "games"),
-                    playlist("elsewhere", "Nintendo DS", folderId = "other"),
-                ),
-            ),
-        )
+    fun `filter and sort go to the server`() {
+        val api = FakeBrowseApi(playlists = listOf(playlist("1", "Alpha")))
+        val viewModel = viewModel(api)
 
-        viewModel.setFilter("nint")
-        assertEquals(
-            listOf("folder-old", "playlist-nested", "playlist-deep", "playlist-elsewhere", "playlist-root"),
-            viewModel.uiState.value.browserItems().map { it.key },
-        )
+        viewModel.setFilter(" alp ")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(null, "alp", "name", "asc"), api.browseCalls.last())
 
-        // Inside a folder the filter searches that folder's subtree only.
-        viewModel.openFolder("games")
-        viewModel.setFilter("nint")
-        assertEquals(
-            listOf("folder-old", "playlist-nested", "playlist-deep"),
-            viewModel.uiState.value.browserItems().map { it.key },
-        )
+        // Counts and dates start biggest/newest first; picking again flips.
+        viewModel.selectSort(PlaylistsSortField.SONG_COUNT)
+        assertEquals(listOf(null, "alp", "songCount", "desc"), api.browseCalls.last())
+        viewModel.toggleSortDirection()
+        assertEquals(listOf(null, "alp", "songCount", "asc"), api.browseCalls.last())
+    }
 
-        // Without a filter only the open folder's own contents show.
-        viewModel.setFilter("")
+    @Test
+    fun `sort is remembered`() {
+        val api = FakeBrowseApi().apply {
+            savedPreferences["playlists-sort-native"] = JsonPrimitive("""{"field":"dateAdded","direction":"desc"}""")
+        }
+        val viewModel = viewModel(api)
+
+        assertEquals(PlaylistsSortField.DATE_ADDED, viewModel.uiState.value.sort)
+        assertFalse(viewModel.uiState.value.ascending)
+        assertEquals(listOf(null, null, "dateAdded", "desc"), api.browseCalls.single())
+
+        viewModel.selectSort(PlaylistsSortField.NAME)
+
         assertEquals(
-            listOf("folder-old", "playlist-nested", "playlist-skip"),
-            viewModel.uiState.value.browserItems().map { it.key },
+            JsonPrimitive("""{"field":"name","direction":"asc"}"""),
+            api.savedPreferences["playlists-sort-native"],
         )
     }
 

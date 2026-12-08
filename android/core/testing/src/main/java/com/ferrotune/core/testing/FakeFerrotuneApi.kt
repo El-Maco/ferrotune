@@ -26,6 +26,7 @@ import com.ferrotune.core.network.dto.ShuffleRequest
 import com.ferrotune.core.network.dto.StarRequest
 import com.ferrotune.core.network.dto.UpdateFolderRequest
 import com.ferrotune.core.network.dto.UpdateQueuePositionRequest
+import com.ferrotune.core.network.generated.PlaylistBrowseResponse
 import com.ferrotune.core.network.generated.ManagedHistoryEntriesResponse
 import com.ferrotune.core.network.generated.MostLikedResponse
 import com.ferrotune.core.network.generated.PingResponse
@@ -133,13 +134,17 @@ class FakeApiProvider(
  */
 open class FakeFerrotuneApi(
     private val onSearch: (Map<String, String>) -> FerrotuneSearchResponse = { error("unused") },
-    private val onGenres: () -> FerrotuneGenresResponse = { error("unused") },
+    private val onGenres: (filter: String?, sort: String?, sortDir: String?) -> FerrotuneGenresResponse =
+        { _, _, _ -> error("unused") },
     private val onAlbum: (String) -> FerrotuneAlbumResponse = { error("unused") },
     private val onPlaylistSongs: (String, Map<String, String>) -> PlaylistSongsResponse =
         { _, _ -> error("unused") },
     private val onSmartPlaylistSongs: (String, Map<String, String>) -> SmartPlaylistSongsResponse =
         { _, _ -> error("unused") },
     private val onPlaylistFolders: () -> PlaylistFoldersResponse = { error("unused") },
+    private val onBrowsePlaylists:
+        (folderId: String?, filter: String?, sort: String?, sortDir: String?) -> PlaylistBrowseResponse =
+        { _, _, _, _ -> error("unused") },
     private val onRecentPlaylists: () -> RecentPlaylistsResponse = { error("unused") },
     private val onSmartPlaylists: () -> SmartPlaylistsResponse = { error("unused") },
     private val onUpdateFolder: (String, UpdateFolderRequest) -> PlaylistFolderResponse =
@@ -265,7 +270,8 @@ open class FakeFerrotuneApi(
     override suspend fun sourceSongIds(request: SourceSongsRequest): SourceSongIdsResponse =
         error("unused")
 
-    override suspend fun genres(): FerrotuneGenresResponse = onGenres()
+    override suspend fun genres(filter: String?, sort: String?, sortDir: String?): FerrotuneGenresResponse =
+        onGenres(filter, sort, sortDir)
     override suspend fun history(params: Map<String, String>): FerrotunePlayHistoryResponse =
         error("unused")
 
@@ -312,6 +318,13 @@ open class FakeFerrotuneApi(
         error("unused")
 
     override suspend fun playlistFolders(): PlaylistFoldersResponse = onPlaylistFolders()
+
+    override suspend fun browsePlaylists(
+        folderId: String?,
+        filter: String?,
+        sort: String?,
+        sortDir: String?,
+    ): PlaylistBrowseResponse = onBrowsePlaylists(folderId, filter, sort, sortDir)
 
     override suspend fun createPlaylistFolder(
         request: CreateFolderRequest,

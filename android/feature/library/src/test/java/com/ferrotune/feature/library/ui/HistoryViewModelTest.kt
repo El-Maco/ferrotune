@@ -8,7 +8,7 @@ import com.ferrotune.core.testing.FakePlaybackStarter
 import com.ferrotune.core.testing.FakePreferencesApi
 import com.ferrotune.core.testing.testServerPreferences
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,7 +48,7 @@ class HistoryViewModelTest {
     fun `defaults to last played descending`() {
         val state = viewModel().uiState.value
 
-        assertEquals(SongSort.LAST_PLAYED, state.songSort)
+        assertEquals(SongSortField.LAST_PLAYED, state.songSort)
         assertEquals(SortDir.DESC, state.songSortDir)
     }
 
@@ -62,7 +62,7 @@ class HistoryViewModelTest {
 
         val state = viewModel(api).uiState.value
 
-        assertEquals(SongSort.PLAY_COUNT, state.songSort)
+        assertEquals(SongSortField.PLAY_COUNT, state.songSort)
         assertEquals(SortDir.ASC, state.songSortDir)
     }
 
@@ -79,6 +79,6 @@ class HistoryViewModelTest {
             api.writtenKeys,
         )
         val stored = api.preferenceValues[ViewSortKey.HISTORY.preferenceKey] as JsonPrimitive
-        assertEquals("""{"field":"duration","direction":"asc"}""", stored.content)
+        assertEquals("""{"field":"duration","direction":"desc"}""", stored.content)
     }
 }

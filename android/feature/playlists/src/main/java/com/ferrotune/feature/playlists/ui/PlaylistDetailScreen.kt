@@ -1,5 +1,6 @@
 package com.ferrotune.feature.playlists.ui
 
+import com.ferrotune.core.actions.SortOptions
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -119,7 +120,6 @@ import com.ferrotune.core.designsystem.components.MediaActionRow
 import com.ferrotune.core.designsystem.components.MediaRowSkeletonList
 import com.ferrotune.core.designsystem.components.PagingListFooter
 import com.ferrotune.core.designsystem.components.PinnedActionBar
-import com.ferrotune.core.designsystem.components.SortOption
 import com.ferrotune.core.designsystem.components.SortSheetSection
 import com.ferrotune.core.designsystem.components.TrackRowHeight
 import com.ferrotune.core.designsystem.components.formatCount
@@ -131,38 +131,6 @@ import com.ferrotune.core.network.readableMessage
 import com.ferrotune.feature.downloads.ui.ContainerDownloadMenuItem
 import com.ferrotune.feature.downloads.ui.ContainerDownloadType
 import com.ferrotune.feature.playlists.data.PlaylistRepository
-
-/** Web smart playlist page sort menu (the shared song list toolbar). */
-internal val smartPlaylistSortOptions = listOf(
-    SortOption("custom", "Custom order"),
-    SortOption("name", "Title"),
-    SortOption("artist", "Artist"),
-    SortOption("album", "Album"),
-    SortOption("year", "Year"),
-    SortOption("genre", "Genre"),
-    SortOption("dateAdded", "Date added"),
-    SortOption("playCount", "Play count"),
-    SortOption("playStarts", "Play starts"),
-    SortOption("listeningTime", "Listening time"),
-    SortOption("recentPlays", "Recent plays (30 days)"),
-    SortOption("recentListeningTime", "Recent listening time (30 days)"),
-    SortOption("likes", "Likes"),
-    SortOption("lastPlayed", "Last played"),
-    SortOption("duration", "Duration"),
-    SortOption("bitRate", "Bit rate"),
-    SortOption("format", "Format"),
-    SortOption("starred", "Favorited"),
-    SortOption("rating", "Rating"),
-)
-
-/** Web playlist page sort menu: the smart playlist one plus "Added to playlist". */
-internal val playlistSortOptions = smartPlaylistSortOptions.flatMap { option ->
-    if (option.key == "dateAdded") {
-        listOf(option, SortOption("addedToPlaylist", "Added to playlist"))
-    } else {
-        listOf(option)
-    }
-}
 
 /** Web playlist header tile: `from-emerald-500 to-emerald-800`. */
 private val PlaylistIconGradient = listOf(Color(0xFF10B981), Color(0xFF065F46))
@@ -555,7 +523,7 @@ fun PlaylistDetailScreen(
             )
             SongColumnsMenuRow(songColumns)
             SortSheetSection(
-                options = playlistSortOptions,
+                options = SortOptions.playlistSongs,
                 selectedKey = state.sort,
                 ascending = state.sortDir == "asc",
                 onSelect = viewModel::selectSort,

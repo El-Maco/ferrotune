@@ -1,6 +1,5 @@
 package com.ferrotune.core.designsystem.components
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -10,103 +9,31 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+/**
+ * One sort menu row. [hasDirection] is false for fixed orders (track,
+ * album or playlist order, recommended): they show a check instead of an
+ * arrow and choosing them again does nothing.
+ */
 data class SortOption(
     val key: String,
     val label: String,
+    val hasDirection: Boolean = true,
 )
-
-/**
- * Sort control matching the web client's `ArrowUpDown` dropdown: a single icon
- * button opening a "Sort by" menu, where the selected field shows the current
- * direction and a final item toggles it. Selection is applied server-side.
- */
-@Composable
-fun SortMenu(
-    options: List<SortOption>,
-    selectedKey: String,
-    ascending: Boolean,
-    onSelect: (String) -> Unit,
-    onToggleDirection: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Box(modifier = modifier) {
-        IconButton(onClick = { expanded = true }) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Sort,
-                contentDescription = "Sort",
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Sort by",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                onClick = {},
-                enabled = false,
-            )
-            HorizontalDivider()
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(option.label) },
-                    onClick = {
-                        expanded = false
-                        onSelect(option.key)
-                    },
-                    trailingIcon = {
-                        if (option.key == selectedKey) {
-                            Icon(
-                                imageVector = if (ascending) {
-                                    Icons.Filled.ArrowUpward
-                                } else {
-                                    Icons.Filled.ArrowDownward
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(if (ascending) "Descending" else "Ascending") },
-                onClick = {
-                    expanded = false
-                    onToggleDirection()
-                },
-            )
-        }
-    }
-}
 
 /**
  * Sort rows for the ⋯ action sheet (the web drawer's "Sort" group): the
  * active field shows its direction, and choosing it again flips the
- * direction, matching the web toolbar's `handleSort`.
+ * direction, matching the web toolbar's `handleSort`. [onSelect] gets a
+ * newly chosen field, which starts in its default direction
+ * (`ViewSortConfig.select()`).
  */
 @Composable
 fun SortSheetSection(
@@ -129,12 +56,25 @@ fun SortSheetSection(
         MediaActionRow(
             icon = Icons.AutoMirrored.Filled.Sort,
             label = option.label,
-            onClick = { if (selected) onToggleDirection() else onSelect(option.key) },
+            onClick = {
+                when {
+                    !selected -> onSelect(option.key)
+                    option.hasDirection -> onToggleDirection()
+                }
+            },
             trailing = if (selected) {
                 {
                     Icon(
-                        imageVector = if (ascending) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                        contentDescription = if (ascending) "Ascending" else "Descending",
+                        imageVector = when {
+                            !option.hasDirection -> Icons.Filled.Check
+                            ascending -> Icons.Filled.ArrowUpward
+                            else -> Icons.Filled.ArrowDownward
+                        },
+                        contentDescription = when {
+                            !option.hasDirection -> "Selected"
+                            ascending -> "Ascending"
+                            else -> "Descending"
+                        },
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )

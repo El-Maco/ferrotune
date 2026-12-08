@@ -1,5 +1,10 @@
 package com.ferrotune.feature.library.data
 
+import com.ferrotune.core.network.generated.ArtistSortField
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.SongSortField
+import com.ferrotune.core.network.generated.GenreSortField
+import com.ferrotune.core.network.apiValue
 import androidx.paging.PagingSource
 import com.ferrotune.core.network.FerrotuneApiProvider
 import com.ferrotune.core.network.dto.StarRequest
@@ -36,7 +41,7 @@ class LibraryRepository @Inject constructor(
 ) {
     fun songs(
         query: String = MATCH_ALL,
-        sort: SongSort = SongSort.TITLE,
+        sort: SongSortField = SongSortField.NAME,
         sortDir: SortDir = SortDir.ASC,
         starredOnly: Boolean = false,
         genre: String? = null,
@@ -57,7 +62,7 @@ class LibraryRepository @Inject constructor(
 
     fun albums(
         query: String = MATCH_ALL,
-        sort: AlbumSort = AlbumSort.NAME,
+        sort: AlbumSortField = AlbumSortField.NAME,
         sortDir: SortDir = SortDir.ASC,
         starredOnly: Boolean = false,
         filters: LibraryFilters = LibraryFilters.NONE,
@@ -74,7 +79,7 @@ class LibraryRepository @Inject constructor(
 
     fun artists(
         query: String = MATCH_ALL,
-        sort: ArtistSort = ArtistSort.NAME,
+        sort: ArtistSortField = ArtistSortField.NAME,
         sortDir: SortDir = SortDir.ASC,
         starredOnly: Boolean = false,
         filter: String? = null,
@@ -93,7 +98,7 @@ class LibraryRepository @Inject constructor(
 
     fun history(
         filter: String? = null,
-        sort: SongSort? = null,
+        sort: SongSortField? = null,
         sortDir: SortDir? = null,
     ): PagingSource<Int, FerrotunePlayHistoryEntry> =
         HistoryPagingSource(apiProvider, filter = filter, sort = sort, sortDir = sortDir)
@@ -118,7 +123,7 @@ class LibraryRepository @Inject constructor(
 
     fun albumSongs(
         albumId: String,
-        sort: SongSort? = null,
+        sort: SongSortField? = null,
         sortDir: SortDir? = null,
         filter: String? = null,
     ): PagingSource<Int, SongResponse> = CollectionSongsPagingSource { offset, count ->
@@ -136,7 +141,7 @@ class LibraryRepository @Inject constructor(
 
     fun artistSongs(
         artistId: String,
-        sort: SongSort? = null,
+        sort: SongSortField? = null,
         sortDir: SortDir? = null,
         filter: String? = null,
     ): PagingSource<Int, SongResponse> = CollectionSongsPagingSource { offset, count ->
@@ -175,7 +180,7 @@ class LibraryRepository @Inject constructor(
                 artistCount = 6,
                 albumCount = 6,
                 songCount = 10,
-                songSort = SongSort.TITLE.apiValue,
+                songSort = SongSortField.NAME.apiValue,
                 songSortDir = SortDir.ASC.apiValue,
                 inlineImages = INLINE_IMAGES,
             ).toQueryMap(),
@@ -213,8 +218,12 @@ class LibraryRepository @Inject constructor(
         onFirstPage,
     )
 
-    suspend fun genres(): List<GenreResponse> =
-        apiProvider.requireApi().genres().genres.genre
+    suspend fun genres(
+        filter: String? = null,
+        sort: GenreSortField? = null,
+        sortDir: SortDir? = null,
+    ): List<GenreResponse> =
+        apiProvider.requireApi().genres(filter, sort?.apiValue, sortDir?.apiValue).genres.genre
 
     suspend fun similarSongs(songId: String, count: Int = 99): FerrotuneSimilarSongsResponse =
         apiProvider.requireApi().similarSongs(songId, count)

@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { useQuery } from "@tanstack/react-query";
 import { Tag } from "lucide-react";
 import { toast } from "sonner";
@@ -8,8 +8,9 @@ import { useDebounce } from "@/lib/hooks/use-debounce";
 import { useVirtualizedScrollRestoration } from "@/lib/hooks/use-virtualized-scroll-restoration";
 import { useItemSelection } from "@/lib/hooks/use-track-selection";
 import {
-  albumViewModeAtom,
+  genreViewModeAtom,
   libraryFilterAtom,
+  libraryGenreSortAtom,
   libraryGenreColumnVisibilityAtom,
 } from "@/lib/store/ui";
 import { startQueueAtom, addToQueueAtom } from "@/lib/store/server-queue";
@@ -28,12 +29,14 @@ import {
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { EmptyState } from "@/components/shared/empty-state";
 import type { Genre } from "@/lib/api/types";
+import type { GenreSortField } from "@/lib/api/generated";
 
 export default function GenresPage() {
   const { isReady, isLoading: authLoading } = useAuth({
     redirectToLogin: true,
   });
-  const [viewMode] = useAtom(albumViewModeAtom);
+  const viewMode = useAtomValue(genreViewModeAtom);
+  const sortConfig = useAtomValue(libraryGenreSortAtom);
   const filter = useAtomValue(libraryFilterAtom);
   const genreColumnVisibility = useAtomValue(libraryGenreColumnVisibilityAtom);
   const debouncedFilter = useDebounce(filter, 300);
@@ -50,12 +53,19 @@ export default function GenresPage() {
 
   // Fetch genres, filtered by name on the server
   const { data: genresData, isLoading } = useQuery({
-    queryKey: ["genres", debouncedFilter.trim()],
+    queryKey: [
+      "genres",
+      debouncedFilter.trim(),
+      sortConfig.field,
+      sortConfig.direction,
+    ],
     queryFn: async () => {
       const client = getClient();
       if (!client) throw new Error("Not connected");
       const response = await client.getGenres({
         filter: debouncedFilter.trim(),
+        sort: sortConfig.field as GenreSortField,
+        sortDir: sortConfig.direction,
       });
       return response.genres?.genre ?? [];
     },

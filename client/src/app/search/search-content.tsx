@@ -18,6 +18,7 @@ import { useScrollRestoration } from "@/lib/hooks/use-scroll-restoration";
 import { startQueueAtom, type QueueSourceType } from "@/lib/store/server-queue";
 import {
   advancedFiltersAtom,
+  columnVisibilityAtom,
   hasActiveFiltersAtom,
   searchHistoryAtom,
   addSearchHistoryAtom,
@@ -35,7 +36,12 @@ import {
   ArtistCard,
   ArtistCardSkeleton,
 } from "@/components/browse/artist-card";
-import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
+import {
+  SongRow,
+  SongRowSkeleton,
+  songColumnProps,
+} from "@/components/browse/song-row";
+import { SongListHeader } from "@/components/shared/song-list-header";
 import {
   VirtualizedGrid,
   VirtualizedList,
@@ -100,6 +106,8 @@ export function SearchPageContent() {
   const startQueue = useSetAtom(startQueueAtom);
   const [advancedFilters, setAdvancedFilters] = useAtom(advancedFiltersAtom);
   const hasActiveFilters = useAtomValue(hasActiveFiltersAtom);
+  // Song results show the Library Songs columns, in relevance order
+  const columnVisibility = useAtomValue(columnVisibilityAtom);
   const isOfflineMode = useAtomValue(isOfflineModeAtom);
   const searchHistory = useAtomValue(searchHistoryAtom);
   const addSearchHistory = useSetAtom(addSearchHistoryAtom);
@@ -555,7 +563,8 @@ export function SearchPageContent() {
                       <SongRow
                         key={song.id}
                         song={song}
-                        index={index}
+                        index={columnVisibility.trackNumber ? index : undefined}
+                        {...songColumnProps(columnVisibility)}
                         showCover
                         inlineImagesRequested
                         queueSongs={searchResults.song}
@@ -639,6 +648,11 @@ export function SearchPageContent() {
             </TabsContent>
 
             <TabsContent value="songs">
+              <SongListHeader
+                columnVisibility={columnVisibility}
+                showCover
+                className="static"
+              />
               <VirtualizedList
                 items={songPages.items}
                 totalCount={songPages.totalCount}
@@ -646,13 +660,19 @@ export function SearchPageContent() {
                 renderItem={(song, index) => (
                   <SongRow
                     song={song}
-                    index={index}
+                    index={columnVisibility.trackNumber ? index : undefined}
+                    {...songColumnProps(columnVisibility)}
                     showCover
                     inlineImagesRequested
                     queueSource={searchQueueSource}
                   />
                 )}
-                renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
+                renderSkeleton={() => (
+                  <SongRowSkeleton
+                    showCover
+                    showIndex={columnVisibility.trackNumber}
+                  />
+                )}
                 getItemKey={(song) => song.id}
                 estimateItemHeight={56}
               />

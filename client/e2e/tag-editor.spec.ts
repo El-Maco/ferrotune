@@ -8,10 +8,6 @@ import { isolatedTest as test, expect } from "./fixtures";
 async function openTagEditor(page: Page) {
   await page.goto("/library/songs");
 
-  const listViewButton = page.getByRole("button", { name: /list view/i });
-  await expect(listViewButton).toBeVisible({ timeout: 10000 });
-  await listViewButton.click();
-
   const songRow = page.locator('[data-testid="song-row"]').first();
   await expect(songRow).toBeVisible({ timeout: 10000 });
   await songRow.click({ button: "right" });

@@ -12,6 +12,7 @@ use crate::api::common::models::{
     AlbumDetail, AlbumResponse, ArtistDetail, ArtistsIndex, DirectoryIndex, GenresList,
     SongPlayStats, SongResponse,
 };
+use crate::api::common::sort_fields::{GenreSortField, SortField};
 use crate::api::common::starring::{get_ratings_map, get_starred_map};
 use crate::api::common::utils::{format_datetime_iso, format_datetime_iso_ms};
 use crate::api::AppState;
@@ -561,6 +562,11 @@ pub struct FerrotuneGenresResponse {
 pub struct GenresQuery {
     /// Case-insensitive substring match on the genre name.
     pub filter: Option<String>,
+    /// A `GenreSortField`; name by default.
+    pub sort: Option<String>,
+    /// `asc` (default) or `desc`.
+    #[serde(rename = "sortDir")]
+    pub sort_dir: Option<String>,
 }
 
 /// GET /api/genres - Get all genres, optionally filtered by name
@@ -569,8 +575,14 @@ pub async fn get_genres(
     State(state): State<Arc<AppState>>,
     Query(query): Query<GenresQuery>,
 ) -> FerrotuneApiResult<Json<FerrotuneGenresResponse>> {
-    let genres_list =
-        get_genres_logic(&state.database, user.user_id, query.filter.as_deref()).await?;
+    let genres_list = get_genres_logic(
+        &state.database,
+        user.user_id,
+        query.filter.as_deref(),
+        GenreSortField::parse(query.sort.as_deref()),
+        query.sort_dir.as_deref() == Some("desc"),
+    )
+    .await?;
 
     Ok(Json(FerrotuneGenresResponse {
         genres: genres_list,

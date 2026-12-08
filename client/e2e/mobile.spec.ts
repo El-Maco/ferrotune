@@ -673,7 +673,10 @@ test.describe("Mobile Tests", () => {
       page,
       page.getByRole("button", { name: /view options/i }),
     );
-    await page.getByRole("button", { name: /^list$/i }).click();
+    const viewOptions = page.locator("[data-vaul-drawer]");
+    await expect(viewOptions).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(viewOptions).not.toBeVisible();
 
     const songRow = page
       .locator('[data-testid="song-row"], [data-testid="media-row"]')
@@ -1230,12 +1233,6 @@ test.describe("Mobile Tests", () => {
   }) => {
     await page.goto("/library/songs");
 
-    const moreOptionsButton = page.getByRole("button", {
-      name: /view options/i,
-    });
-    await moreOptionsButton.click();
-    await page.getByRole("button", { name: /^list$/i }).click();
-
     const songRow = page
       .locator('[data-testid="song-row"], [data-testid="media-row"]')
       .first();
@@ -1312,10 +1309,6 @@ test.describe("Mobile Tests", () => {
     const moreOptionsButton = page.getByRole("button", {
       name: /view options/i,
     });
-    await moreOptionsButton.click();
-
-    await page.getByRole("button", { name: /^list$/i }).click();
-
     await moreOptionsButton.click();
     await page.getByRole("button", { name: /^columns$/i }).click();
 
@@ -1404,17 +1397,6 @@ test.describe("Mobile Tests", () => {
     authenticatedPage: page,
   }) => {
     await page.goto("/library/songs");
-
-    // On mobile, the list view button is hidden behind the overflow menu
-    // Open the mobile overflow menu and click on "List"
-    const moreOptionsButton = page.getByRole("button", {
-      name: /view options/i,
-    });
-    await moreOptionsButton.click();
-
-    // Click on List view option in the drawer
-    const listMenuItem = page.getByRole("button", { name: /^list$/i });
-    await listMenuItem.click();
 
     const songRow = page
       .locator('[data-testid="song-row"], [data-testid="media-row"]')

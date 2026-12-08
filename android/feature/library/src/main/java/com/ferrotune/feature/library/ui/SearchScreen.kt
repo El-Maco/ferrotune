@@ -1,5 +1,6 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.network.apiValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,7 +73,7 @@ import com.ferrotune.core.network.generated.SearchParams
 import com.ferrotune.core.network.generated.SongResponse
 import com.ferrotune.feature.library.data.LIBRARY_PAGE_SIZE
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -180,7 +181,7 @@ class SearchViewModel @Inject constructor(
                         sourceType = "search",
                         sourceName = "Search: $query",
                         filters = mapOf("query" to JsonPrimitive(query)),
-                        sort = queueSort(SongSort.TITLE.apiValue, SortDir.ASC.apiValue),
+                        sort = queueSort(SongSortField.NAME.apiValue, SortDir.ASC.apiValue),
                         startSongId = songId,
                         startIndex = position,
                     ),
@@ -232,7 +233,7 @@ fun SearchScreen(
                         actionsViewModel.loadAllIds(
                             searchParams = SearchParams(
                                 query = state.query.trim(),
-                                songSort = SongSort.TITLE.apiValue,
+                                songSort = SongSortField.NAME.apiValue,
                                 songSortDir = SortDir.ASC.apiValue,
                             ),
                             onLoaded = selection::replace,

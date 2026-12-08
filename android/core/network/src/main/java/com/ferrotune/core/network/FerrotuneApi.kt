@@ -1,6 +1,7 @@
 package com.ferrotune.core.network
 
 import com.ferrotune.core.network.dto.AuthLoginRequest
+import com.ferrotune.core.network.generated.PlaylistBrowseResponse
 import com.ferrotune.core.network.generated.OidcConfigResponse
 import com.ferrotune.core.network.generated.OidcExchangeRequest
 import com.ferrotune.core.network.dto.AuthLoginResponseDto
@@ -287,8 +288,13 @@ interface FerrotuneApi {
     @POST("api/sources/song-ids")
     suspend fun sourceSongIds(@Body request: SourceSongsRequest): SourceSongIdsResponse
 
+    /** Genres, optionally name-filtered and sorted (`GenreSortField`) on the server. */
     @GET("api/genres")
-    suspend fun genres(): FerrotuneGenresResponse
+    suspend fun genres(
+        @Query("filter") filter: String? = null,
+        @Query("sort") sort: String? = null,
+        @Query("sortDir") sortDir: String? = null,
+    ): FerrotuneGenresResponse
 
     @GET("api/history")
     suspend fun history(@QueryMap params: Map<String, String>): FerrotunePlayHistoryResponse
@@ -362,6 +368,15 @@ interface FerrotuneApi {
 
     @GET("api/playlist-folders")
     suspend fun playlistFolders(): PlaylistFoldersResponse
+
+    /** One folder level of playlists, filtered and sorted (`PlaylistsSortField`) on the server. */
+    @GET("api/playlists/browse")
+    suspend fun browsePlaylists(
+        @Query("folderId") folderId: String? = null,
+        @Query("filter") filter: String? = null,
+        @Query("sort") sort: String? = null,
+        @Query("sortDir") sortDir: String? = null,
+    ): PlaylistBrowseResponse
 
     @POST("api/playlist-folders")
     suspend fun createPlaylistFolder(@Body request: CreateFolderRequest): PlaylistFolderResponse

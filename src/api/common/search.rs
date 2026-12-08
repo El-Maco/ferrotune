@@ -9,6 +9,7 @@
 //! bind-value order so the result-set shapes deserialise into the same
 //! `models::*` structs via `sea_orm::FromQueryResult`.
 
+use crate::api::common::sort_fields::{AlbumSortField, ArtistSortField, SortField};
 use crate::db::Database;
 use sea_orm::Value;
 use serde::{Deserialize, Serialize};
@@ -680,28 +681,40 @@ pub fn get_album_order_clause(
         _ => "ASC",
     };
 
-    match sort.map(|s| s.as_str()) {
-        Some("artist") => AlbumOrderClause {
+    match AlbumSortField::parse(sort.map(|s| s.as_str())) {
+        Some(AlbumSortField::Artist) => AlbumOrderClause {
             order_by: format!("ar.name COLLATE NOCASE {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("year") => AlbumOrderClause {
+        Some(AlbumSortField::Year) => AlbumOrderClause {
             order_by: format!("a.year {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("dateAdded") => AlbumOrderClause {
+        Some(AlbumSortField::DateAdded) => AlbumOrderClause {
             order_by: format!("a.created_at {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("songCount") => AlbumOrderClause {
+        Some(AlbumSortField::Genre) => AlbumOrderClause {
+            order_by: format!(
+                "a.genre COLLATE NOCASE {dir} NULLS LAST, a.name COLLATE NOCASE {dir}"
+            ),
+            extra_join: None,
+            extra_join_user_ids: vec![],
+        },
+        Some(AlbumSortField::SongCount) => AlbumOrderClause {
             order_by: format!("a.song_count {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("lastPlayed") => {
+        Some(AlbumSortField::Duration) => AlbumOrderClause {
+            order_by: format!("a.duration {dir}, a.name COLLATE NOCASE {dir}"),
+            extra_join: None,
+            extra_join_user_ids: vec![],
+        },
+        Some(AlbumSortField::LastPlayed) => {
             let uid = user_id.unwrap_or(0);
             let extra_join = "LEFT JOIN (\
                     SELECT si.album_id, MAX(sc.played_at) AS last_album_play \
@@ -720,12 +733,12 @@ pub fn get_album_order_clause(
                 extra_join_user_ids: vec![uid],
             }
         }
-        Some("starred") => AlbumOrderClause {
+        Some(AlbumSortField::Starred) => AlbumOrderClause {
             order_by: format!("st.starred_at {dir} NULLS LAST, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("recommended") => {
+        Some(AlbumSortField::Recommended) => {
             let seed = hour_seed();
             let uid = user_id.unwrap_or(0);
             // Pre-aggregate album play stats in a JOIN instead of correlated subqueries
@@ -752,7 +765,7 @@ pub fn get_album_order_clause(
                 extra_join_user_ids: vec![uid],
             }
         }
-        _ => AlbumOrderClause {
+        Some(AlbumSortField::Name) | None => AlbumOrderClause {
             order_by: format!("a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
@@ -780,18 +793,18 @@ pub fn get_artist_order_clause(
         _ => "ASC",
     };
 
-    match sort.map(|s| s.as_str()) {
-        Some("albumCount") => ArtistOrderClause {
+    match ArtistSortField::parse(sort.map(|s| s.as_str())) {
+        Some(ArtistSortField::AlbumCount) => ArtistOrderClause {
             order_by: format!("a.album_count {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("songCount") => ArtistOrderClause {
+        Some(ArtistSortField::SongCount) => ArtistOrderClause {
             order_by: format!("a.song_count {dir}, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("lastPlayed") => {
+        Some(ArtistSortField::LastPlayed) => {
             let extra_join = "LEFT JOIN (\
                     SELECT si.artist_id, MAX(sc.played_at) AS last_artist_play \
                     FROM scrobbles sc \
@@ -809,12 +822,12 @@ pub fn get_artist_order_clause(
                 extra_join_user_ids: vec![user_id],
             }
         }
-        Some("starred") => ArtistOrderClause {
+        Some(ArtistSortField::Starred) => ArtistOrderClause {
             order_by: format!("st.starred_at {dir} NULLS LAST, a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
         },
-        Some("recommended") => {
+        Some(ArtistSortField::Recommended) => {
             let seed = hour_seed();
             // Score: recent plays of artist songs (0-40) + total plays (0-25) + random (0-20)
             let order_by = format!(
@@ -832,7 +845,7 @@ pub fn get_artist_order_clause(
                 extra_join_user_ids: vec![],
             }
         }
-        _ => ArtistOrderClause {
+        Some(ArtistSortField::Name) | None => ArtistOrderClause {
             order_by: format!("a.name COLLATE NOCASE {dir}"),
             extra_join: None,
             extra_join_user_ids: vec![],
@@ -1931,4 +1944,59 @@ fn merge_results<T: Clone>(
     result.extend(scored.into_iter().take(remaining).map(|(item, _)| item));
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod sort_field_tests {
+    use super::*;
+    use crate::api::common::sort_fields::SongSortField;
+
+    fn s(value: &str) -> String {
+        value.to_string()
+    }
+
+    /// Every album sort field orders differently from the name default, so a
+    /// field the menus offer is never silently ignored.
+    #[test]
+    fn every_album_sort_field_has_its_own_order() {
+        let name = get_album_order_clause(Some(&s("name")), None, Some(1)).order_by;
+        for field in AlbumSortField::ALL {
+            if *field == AlbumSortField::Name {
+                continue;
+            }
+            let order = get_album_order_clause(Some(&s(field.as_str())), None, Some(1)).order_by;
+            assert_ne!(order, name, "album sort {field:?} falls back to name");
+        }
+    }
+
+    #[test]
+    fn every_artist_sort_field_has_its_own_order() {
+        let name = get_artist_order_clause(Some(&s("name")), None, 1).order_by;
+        for field in ArtistSortField::ALL {
+            if *field == ArtistSortField::Name {
+                continue;
+            }
+            let order = get_artist_order_clause(Some(&s(field.as_str())), None, 1).order_by;
+            assert_ne!(order, name, "artist sort {field:?} falls back to name");
+        }
+    }
+
+    /// Library search orders by every song field except the ones that only
+    /// mean something in views with their own order.
+    #[test]
+    fn every_song_sort_field_has_its_own_search_order() {
+        let backend = sea_orm::DbBackend::Sqlite;
+        let name = get_song_order_clause_for_search(backend, Some(&s("name")), None, false);
+        for field in SongSortField::ALL {
+            if matches!(
+                field,
+                SongSortField::Name | SongSortField::Custom | SongSortField::AddedToPlaylist
+            ) {
+                continue;
+            }
+            let order =
+                get_song_order_clause_for_search(backend, Some(&s(field.as_str())), None, false);
+            assert_ne!(order, name, "song sort {field:?} falls back to name");
+        }
+    }
 }

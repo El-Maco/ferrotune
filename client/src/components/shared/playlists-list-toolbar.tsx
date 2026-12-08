@@ -34,25 +34,13 @@ import {
   DrawerMenuLabel,
 } from "@/components/shared/drawer-menu";
 import { hapticSelection, hapticTap, hapticToggle } from "@/lib/utils/haptic";
+import { nextSortConfig, PLAYLISTS_SORT_OPTIONS } from "@/lib/sorting";
 import type {
+  SortConfig,
   SortField,
-  SortDirection,
   ViewMode,
   PlaylistColumnVisibility,
 } from "@/lib/store/ui";
-
-export interface SortConfig {
-  field: SortField;
-  direction: SortDirection;
-}
-
-// Sort options for playlists
-const playlistSortOptions: { value: SortField; label: string }[] = [
-  { value: "name", label: "Name" },
-  { value: "songCount", label: "Song Count" },
-  { value: "duration", label: "Duration" },
-  { value: "dateAdded", label: "Date Created" },
-];
 
 // Column options for playlists in list view
 const playlistColumnOptions: {
@@ -108,14 +96,7 @@ export function PlaylistsListToolbar({
 }: PlaylistsListToolbarProps) {
   const handleSort = (field: SortField) => {
     hapticSelection();
-    if (sortConfig.field === field) {
-      onSortChange({
-        field,
-        direction: sortConfig.direction === "asc" ? "desc" : "asc",
-      });
-    } else {
-      onSortChange({ field, direction: "asc" });
-    }
+    onSortChange(nextSortConfig(sortConfig, field));
   };
 
   const handleColumnToggle = (key: keyof PlaylistColumnVisibility) => {
@@ -176,7 +157,7 @@ export function PlaylistsListToolbar({
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuLabel>Sort by</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {playlistSortOptions.map((option) => (
+            {PLAYLISTS_SORT_OPTIONS.map((option) => (
               <DropdownMenuItem
                 key={option.value}
                 onClick={() => handleSort(option.value)}
@@ -299,14 +280,7 @@ export function PlaylistsMobileMenu({
 
   const handleSort = (field: SortField) => {
     hapticSelection();
-    if (sortConfig.field === field) {
-      onSortChange({
-        field,
-        direction: sortConfig.direction === "asc" ? "desc" : "asc",
-      });
-    } else {
-      onSortChange({ field, direction: "asc" });
-    }
+    onSortChange(nextSortConfig(sortConfig, field));
   };
 
   const handleColumnToggle = (key: keyof PlaylistColumnVisibility) => {
@@ -372,7 +346,7 @@ export function PlaylistsMobileMenu({
             Sort
           </DrawerMenuCollapsibleTrigger>
           <DrawerMenuCollapsibleContent>
-            {playlistSortOptions.map((option) => (
+            {PLAYLISTS_SORT_OPTIONS.map((option) => (
               <DrawerMenuItem
                 key={option.value}
                 onClick={() => handleSort(option.value)}

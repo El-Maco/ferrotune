@@ -12,6 +12,13 @@ import {
   type HomeSectionConfig,
 } from "@/lib/utils/home-sections";
 import type { ForgottenFavoritesSettings } from "@/lib/api/generated/ForgottenFavoritesSettings";
+import type {
+  AlbumSortField,
+  ArtistSortField,
+  GenreSortField,
+  PlaylistsSortField,
+  SongSortField,
+} from "@/lib/api/generated";
 
 // Sidebar state
 export const sidebarCollapsedAtom = atomWithServerStorage(
@@ -103,6 +110,8 @@ export const libraryFilterAtom = atom<string>("");
 
 // View preferences
 export type ViewMode = "grid" | "list";
+// Grid/list applies to album, artist, genre and playlist listings; song
+// lists are always lists.
 export const albumViewModeAtom = atomWithServerStorage<ViewMode>(
   "album-view",
   "grid",
@@ -111,33 +120,19 @@ export const artistViewModeAtom = atomWithServerStorage<ViewMode>(
   "artist-view",
   "grid",
 );
+export const genreViewModeAtom = atomWithServerStorage<ViewMode>(
+  "genre-view",
+  "grid",
+);
 
-// Library sorting
+// Sorting. Fields come from the server's sort enums; each list's menu is in
+// `@/lib/sorting`.
 export type SortField =
-  | "custom"
-  | "trackNumber"
-  | "name"
-  | "artist"
-  | "album"
-  | "year"
-  | "dateAdded"
-  | "addedToPlaylist"
-  | "playCount"
-  | "playStarts"
-  | "listeningTime"
-  | "recentPlays"
-  | "recentListeningTime"
-  | "likes"
-  | "lastPlayed"
-  | "duration"
-  | "albumCount"
-  | "songCount"
-  | "genre"
-  | "bitRate"
-  | "format"
-  | "starred"
-  | "rating"
-  | "recommended";
+  | SongSortField
+  | AlbumSortField
+  | ArtistSortField
+  | GenreSortField
+  | PlaylistsSortField;
 export type SortDirection = "asc" | "desc";
 
 export interface SortConfig {
@@ -145,15 +140,28 @@ export interface SortConfig {
   direction: SortDirection;
 }
 
-export const librarySortAtom = atomWithServerStorage<SortConfig>(
-  "library-sort",
-  {
-    field: "name",
-    direction: "asc",
-  },
+const NAME_ASC: SortConfig = { field: "name", direction: "asc" };
+
+// Library tabs each keep their own sort
+export const librarySongSortAtom = atomWithServerStorage<SortConfig>(
+  "library-song-sort",
+  NAME_ASC,
+);
+export const libraryAlbumSortAtom = atomWithServerStorage<SortConfig>(
+  "library-album-sort",
+  NAME_ASC,
+);
+export const libraryArtistSortAtom = atomWithServerStorage<SortConfig>(
+  "library-artist-sort",
+  NAME_ASC,
+);
+export const libraryGenreSortAtom = atomWithServerStorage<SortConfig>(
+  "library-genre-sort",
+  NAME_ASC,
 );
 
-// Library column visibility
+// Song list column visibility. Columns are stored per browser (not synced
+// through the server): a wide desktop table and a phone want different ones.
 export interface ColumnVisibility {
   trackNumber: boolean;
   artist: boolean;
@@ -173,25 +181,37 @@ export interface ColumnVisibility {
   rating: boolean;
 }
 
-export const columnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("column-visibility", {
-    trackNumber: true,
-    artist: true,
-    album: true,
-    duration: true,
-    playCount: false,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: false,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
+const DEFAULT_SONG_COLUMNS: ColumnVisibility = {
+  trackNumber: true,
+  artist: true,
+  album: true,
+  duration: true,
+  playCount: false,
+  playStarts: false,
+  listeningTime: false,
+  likes: false,
+  dateAdded: false,
+  lastPlayed: false,
+  year: false,
+  starred: false,
+  genre: false,
+  bitRate: false,
+  format: false,
+  rating: false,
+};
+
+function songColumnsAtom(
+  key: string,
+  overrides: Partial<ColumnVisibility> = {},
+) {
+  return atomWithClientAccountStorage<ColumnVisibility>(key, {
+    ...DEFAULT_SONG_COLUMNS,
+    ...overrides,
   });
+}
+
+/** Library songs and search results. */
+export const columnVisibilityAtom = songColumnsAtom("column-visibility");
 
 // Files browser sort options
 export type FilesSortField =
@@ -226,18 +246,22 @@ export const filesColumnVisibilityAtom =
     album: true,
   });
 
-// Playlist-style views settings (favorites, history, playlist details)
-export const playlistViewModeAtom = atomWithServerStorage<ViewMode>(
-  "playlist-view",
-  "list",
-);
-export const playlistSortAtom = atomWithServerStorage<SortConfig>(
-  "playlist-sort",
-  {
-    field: "custom",
-    direction: "asc",
-  },
-);
+/** Playlist order, the default for every playlist and smart playlist. */
+export const PLAYLIST_ORDER: SortConfig = { field: "custom", direction: "asc" };
+
+// Playlists and smart playlists each remember their own sort, keyed by id.
+// Playlists in their own order have no entry.
+export const playlistSortsAtom = atomWithServerStorage<
+  Record<string, SortConfig>
+>("playlist-sorts", {});
+export const smartPlaylistSortsAtom = atomWithServerStorage<
+  Record<string, SortConfig>
+>("smart-playlist-sorts", {});
+// Home section pages remember their sort per section id
+export const homeSectionSortsAtom = atomWithServerStorage<
+  Record<string, SortConfig>
+>("home-section-sorts", {});
+
 export const favoriteSongsSortAtom = atomWithServerStorage<SortConfig>(
   "favorite-songs-sort",
   {
@@ -252,25 +276,16 @@ export const historySortAtom = atomWithServerStorage<SortConfig>(
     direction: "desc",
   },
 );
-export const playlistColumnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("playlist-columns", {
-    trackNumber: true,
-    artist: true,
-    album: true,
-    duration: true,
-    playCount: false,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: false,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
-  });
+export const playlistColumnVisibilityAtom = songColumnsAtom("playlist-columns");
+export const smartPlaylistColumnVisibilityAtom = songColumnsAtom(
+  "smart-playlist-columns",
+);
+export const favoriteSongColumnVisibilityAtom = songColumnsAtom(
+  "favorite-song-columns",
+);
+export const historyColumnVisibilityAtom = songColumnsAtom("history-columns", {
+  lastPlayed: true,
+});
 
 // Favorites albums view settings
 export const favoritesAlbumViewModeAtom = atomWithServerStorage<ViewMode>(
@@ -365,25 +380,10 @@ export const libraryAlbumColumnVisibilityAtom =
 // Home section detail view column visibility. Kept separate from the main
 // library settings so wide desktop table preferences do not make mobile home
 // section lists unreadable by default.
-export const homeSongColumnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("home-song-columns", {
-    trackNumber: true,
-    artist: true,
-    album: true,
-    duration: true,
-    playCount: true,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: false,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
-  });
+export const homeSongColumnVisibilityAtom = songColumnsAtom(
+  "home-song-columns",
+  { playCount: true },
+);
 
 export const homeAlbumColumnVisibilityAtom =
   atomWithClientAccountStorage<AlbumColumnVisibility>("home-album-columns", {
@@ -422,100 +422,41 @@ export const libraryGenreColumnVisibilityAtom =
   });
 
 // Album details view settings (for album songs list)
-export const albumDetailViewModeAtom = atomWithServerStorage<ViewMode>(
-  "album-detail-view",
-  "list",
-);
 export const albumDetailSortAtom = atomWithServerStorage<SortConfig>(
   "album-detail-sort",
   {
-    field: "trackNumber", // Track number sort with direction support
+    field: "trackNumber",
     direction: "asc",
   },
 );
-export const albumDetailColumnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("album-detail-columns", {
-    trackNumber: true,
-    artist: false, // Album typically has same artist
-    album: false, // Already on album page
-    duration: true,
-    playCount: false,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: false,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
-  });
-
-// Artist details view settings (for artist songs list)
-export const artistDetailViewModeAtom = atomWithServerStorage<ViewMode>(
-  "artist-detail-view",
-  "list",
+export const albumDetailColumnVisibilityAtom = songColumnsAtom(
+  "album-detail-columns",
+  { artist: false, album: false },
 );
+
+// Artist details view settings (for artist songs list). "custom" groups the
+// songs by album.
 export const artistDetailSortAtom = atomWithServerStorage<SortConfig>(
   "artist-detail-sort",
   {
-    field: "name",
+    field: "custom",
     direction: "asc",
   },
 );
-export const artistDetailColumnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("artist-detail-columns", {
-    trackNumber: true,
-    artist: false, // Already on artist page
-    album: true,
-    duration: true,
-    playCount: false,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: true,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
-  });
+export const artistDetailColumnVisibilityAtom = songColumnsAtom(
+  "artist-detail-columns",
+  { artist: false, year: true },
+);
 
 // Genre details view settings (for genre songs list)
-export const genreDetailViewModeAtom = atomWithServerStorage<ViewMode>(
-  "genre-detail-view",
-  "list",
-);
 export const genreDetailSortAtom = atomWithServerStorage<SortConfig>(
   "genre-detail-sort",
-  {
-    field: "name",
-    direction: "asc",
-  },
+  NAME_ASC,
 );
-export const genreDetailColumnVisibilityAtom =
-  atomWithClientAccountStorage<ColumnVisibility>("genre-detail-columns", {
-    trackNumber: true,
-    artist: true,
-    album: true,
-    duration: true,
-    playCount: false,
-    playStarts: false,
-    listeningTime: false,
-    likes: false,
-    dateAdded: false,
-    lastPlayed: false,
-    year: true,
-    starred: false,
-    genre: false,
-    bitRate: false,
-    format: false,
-    rating: false,
-  });
+export const genreDetailColumnVisibilityAtom = songColumnsAtom(
+  "genre-detail-columns",
+  { year: true },
+);
 
 // Playlists list view settings (for /playlists page listing playlists)
 export const playlistsViewModeAtom = atomWithServerStorage<ViewMode>(
@@ -524,10 +465,7 @@ export const playlistsViewModeAtom = atomWithServerStorage<ViewMode>(
 );
 export const playlistsSortAtom = atomWithServerStorage<SortConfig>(
   "playlists-sort",
-  {
-    field: "name",
-    direction: "asc",
-  },
+  NAME_ASC,
 );
 
 // Playlist column visibility (for list view of playlists)

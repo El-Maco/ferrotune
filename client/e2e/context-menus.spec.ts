@@ -34,10 +34,6 @@ test.describe("Context Menus", () => {
     authenticatedPage: page,
   }) => {
     await page.goto("/library/songs");
-
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const songRow = page.locator('[data-testid="song-row"]').first();
@@ -73,10 +69,6 @@ test.describe("Context Menus", () => {
         origin: appOrigin,
       });
     await page.goto("/library/songs");
-
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const songRow = page
@@ -175,10 +167,6 @@ test.describe("Context Menus", () => {
     await pausePlayback(page);
 
     await page.goto("/library/songs");
-
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const flacTrackOne = page
@@ -238,10 +226,6 @@ test.describe("Context Menus", () => {
     await pausePlayback(page);
 
     await page.goto("/library/songs");
-
-    const listViewButton = page.getByRole("button", { name: /list view/i });
-    await expect(listViewButton).toBeVisible({ timeout: 10000 });
-    await listViewButton.click();
     await page.waitForSelector('[data-testid="song-row"]', { timeout: 10000 });
 
     const flacTrackOne = page

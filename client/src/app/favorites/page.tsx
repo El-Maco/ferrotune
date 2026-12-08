@@ -35,9 +35,8 @@ import {
 } from "@/lib/store/server-queue";
 import {
   applySearchTermsToQueueAtom,
-  playlistViewModeAtom,
   favoriteSongsSortAtom,
-  playlistColumnVisibilityAtom,
+  favoriteSongColumnVisibilityAtom,
   favoritesAlbumViewModeAtom,
   favoritesAlbumSortAtom,
   favoritesAlbumColumnVisibilityAtom,
@@ -61,12 +60,7 @@ import {
   ArtistCardSkeleton,
   ArtistCardCompact,
 } from "@/components/browse/artist-card";
-import {
-  SongRow,
-  SongRowSkeleton,
-  SongCard,
-  SongCardSkeleton,
-} from "@/components/browse/song-row";
+import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
 import { MediaRowSkeleton } from "@/components/shared/media-row";
 import {
   VirtualizedGrid,
@@ -75,8 +69,16 @@ import {
 import { DetailHeader } from "@/components/shared/detail-header";
 import {
   SongListToolbar,
+  SongListDrawerMenuItems,
   MobileFilterInput,
 } from "@/components/shared/song-list-toolbar";
+import {
+  ALBUM_SORT_OPTIONS,
+  ARTIST_SORT_OPTIONS,
+  LIBRARY_SONG_SORT_OPTIONS,
+  nextSortConfig,
+  sortHasDirection,
+} from "@/lib/sorting";
 import { SongListHeader } from "@/components/shared/song-list-header";
 import { MediaListToolbar } from "@/components/shared/media-list-toolbar";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
@@ -97,7 +99,6 @@ import {
 } from "@/components/shared/drawer-menu";
 import type { Album, Artist } from "@/lib/api/types";
 import type {
-  SortField,
   ColumnVisibility,
   ViewMode,
   SortConfig,
@@ -128,10 +129,9 @@ export default function FavoritesPage() {
   const debouncedArtistSearch = useDebounce(artistSearchQuery, 300);
 
   // View settings for songs tab
-  const [songViewMode, setSongViewMode] = useAtom(playlistViewModeAtom);
   const [songSortConfig, setSongSortConfig] = useAtom(favoriteSongsSortAtom);
   const [columnVisibility, setColumnVisibility] = useAtom(
-    playlistColumnVisibilityAtom,
+    favoriteSongColumnVisibilityAtom,
   );
 
   // View settings for albums tab
@@ -184,7 +184,7 @@ export default function FavoritesPage() {
   // Virtualized scroll restoration for each tab
   const songScrollRestoration = useVirtualizedScrollRestoration(
     "favorites-songs-scroll",
-    songViewMode,
+    "list",
   );
   const albumScrollRestoration = useVirtualizedScrollRestoration(
     "favorites-albums-scroll",
@@ -202,12 +202,7 @@ export default function FavoritesPage() {
     isLoading: isSongsLoading,
     ensureRange: ensureSongsRange,
   } = useSparsePagination<SongResponse>({
-    queryKey: [
-      "starred-songs",
-      debouncedSongSearch,
-      songSortConfig,
-      songViewMode,
-    ],
+    queryKey: ["starred-songs", debouncedSongSearch, songSortConfig],
     pageSize: PAGE_SIZE,
     fetchPage: async (offset) => {
       const client = getClient();
@@ -224,8 +219,7 @@ export default function FavoritesPage() {
           songSortConfig.field !== "custom" ? songSortConfig.field : null,
         songSortDir:
           songSortConfig.field !== "custom" ? songSortConfig.direction : null,
-        // Request small thumbnails for rows, medium for grid
-        inlineImages: songViewMode === "grid" ? "medium" : "small",
+        inlineImages: "small",
       });
       const songs = response.searchResult3.song ?? [];
       const total = response.searchResult3.songTotal ?? songs.length;
@@ -658,10 +652,10 @@ export default function FavoritesPage() {
                 onFilterChange={setSongSearchQuery}
                 sortConfig={songSortConfig}
                 onSortChange={setSongSortConfig}
+                sortOptions={LIBRARY_SONG_SORT_OPTIONS}
+                defaultSort={RECENTLY_FAVORITED}
                 columnVisibility={columnVisibility}
                 onColumnVisibilityChange={setColumnVisibility}
-                viewMode={songViewMode}
-                onViewModeChange={setSongViewMode}
                 filterPlaceholder="Search songs..."
               />
             )}
@@ -672,6 +666,7 @@ export default function FavoritesPage() {
                 onFilterChange={setAlbumSearchQuery}
                 sortConfig={albumSortConfig}
                 onSortChange={setAlbumSortConfig}
+                sortOptions={ALBUM_SORT_OPTIONS}
                 viewMode={albumViewMode}
                 onViewModeChange={setAlbumViewMode}
                 mediaType="album"
@@ -689,6 +684,7 @@ export default function FavoritesPage() {
                 onFilterChange={setArtistSearchQuery}
                 sortConfig={artistSortConfig}
                 onSortChange={setArtistSortConfig}
+                sortOptions={ARTIST_SORT_OPTIONS}
                 viewMode={artistViewMode}
                 onViewModeChange={setArtistViewMode}
                 mediaType="artist"
@@ -734,8 +730,6 @@ export default function FavoritesPage() {
             onSongSortChange={setSongSortConfig}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
-            songViewMode={songViewMode}
-            onSongViewModeChange={setSongViewMode}
             albumSortConfig={albumSortConfig}
             onAlbumSortChange={setAlbumSortConfig}
             albumViewMode={albumViewMode}
@@ -780,98 +774,61 @@ export default function FavoritesPage() {
             )}
           >
             {isLoading ? (
-              songViewMode === "grid" ? (
-                <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                  {Array.from({ length: 12 }).map((_, i) => (
-                    <SongCardSkeleton key={i} />
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <SongRowSkeleton key={i} showCover showIndex />
-                  ))}
-                </div>
-              )
+              <div className="space-y-1">
+                {Array.from({ length: 10 }).map((_, i) => (
+                  <SongRowSkeleton key={i} showCover showIndex />
+                ))}
+              </div>
             ) : displaySongs.length > 0 || totalSongs > 0 ? (
-              songViewMode === "grid" ? (
-                <VirtualizedGrid
+              <>
+                <SongListHeader
+                  columnVisibility={columnVisibility}
+                  showIndex
+                  showCover
+                  sortConfig={songSortConfig}
+                  onSortChange={setSongSortConfig}
+                />
+                <VirtualizedList
                   items={displaySongs}
                   totalCount={totalSongs}
                   renderItem={(song, index) => (
-                    <SongCard
+                    <SongRow
                       song={song}
-                      index={index}
+                      index={columnVisibility.trackNumber ? index : undefined}
+                      showCover
                       inlineImagesRequested
+                      showAlbum={columnVisibility.album}
+                      showArtist={columnVisibility.artist}
+                      showDuration={columnVisibility.duration}
+                      showPlayCount={columnVisibility.playCount}
+                      showPlayStarts={columnVisibility.playStarts}
+                      showListeningTime={columnVisibility.listeningTime}
+                      showLikes={columnVisibility.likes}
+                      showYear={columnVisibility.year}
+                      showDateAdded={columnVisibility.dateAdded}
+                      showLastPlayed={columnVisibility.lastPlayed}
+                      showStarred={columnVisibility.starred}
+                      showGenre={columnVisibility.genre}
+                      showBitRate={columnVisibility.bitRate}
+                      showFormat={columnVisibility.format}
+                      showRating={columnVisibility.rating}
                       queueSource={favoritesQueueSource}
                       isSelected={songSelection.isSelected(song.id)}
                       isSelectionMode={songSelection.hasSelection}
                       onSelect={songSelection.handleSelect}
                     />
                   )}
-                  renderSkeleton={() => <SongCardSkeleton />}
+                  renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
                   getItemKey={(song) => song.id}
+                  estimateItemHeight={56}
                   ensureRange={ensureSongsRange}
                   initialOffset={songScrollRestoration.getInitialOffset()}
                   onScrollChange={songScrollRestoration.saveOffset}
-                  scrollToIndex={songScrollRestoration.getScrollToIndex()}
                   onFirstVisibleIndexChange={
                     songScrollRestoration.saveFirstVisibleIndex
                   }
                 />
-              ) : (
-                <>
-                  <SongListHeader
-                    columnVisibility={columnVisibility}
-                    showIndex
-                    showCover
-                    sortConfig={songSortConfig}
-                    onSortChange={setSongSortConfig}
-                  />
-                  <VirtualizedList
-                    items={displaySongs}
-                    totalCount={totalSongs}
-                    renderItem={(song, index) => (
-                      <SongRow
-                        song={song}
-                        index={columnVisibility.trackNumber ? index : undefined}
-                        showCover
-                        inlineImagesRequested
-                        showAlbum={columnVisibility.album}
-                        showArtist={columnVisibility.artist}
-                        showDuration={columnVisibility.duration}
-                        showPlayCount={columnVisibility.playCount}
-                        showPlayStarts={columnVisibility.playStarts}
-                        showListeningTime={columnVisibility.listeningTime}
-                        showLikes={columnVisibility.likes}
-                        showYear={columnVisibility.year}
-                        showDateAdded={columnVisibility.dateAdded}
-                        showLastPlayed={columnVisibility.lastPlayed}
-                        showStarred={columnVisibility.starred}
-                        showGenre={columnVisibility.genre}
-                        showBitRate={columnVisibility.bitRate}
-                        showFormat={columnVisibility.format}
-                        showRating={columnVisibility.rating}
-                        queueSource={favoritesQueueSource}
-                        isSelected={songSelection.isSelected(song.id)}
-                        isSelectionMode={songSelection.hasSelection}
-                        onSelect={songSelection.handleSelect}
-                      />
-                    )}
-                    renderSkeleton={() => (
-                      <SongRowSkeleton showCover showIndex />
-                    )}
-                    getItemKey={(song) => song.id}
-                    estimateItemHeight={56}
-                    ensureRange={ensureSongsRange}
-                    initialOffset={songScrollRestoration.getInitialOffset()}
-                    onScrollChange={songScrollRestoration.saveOffset}
-                    onFirstVisibleIndexChange={
-                      songScrollRestoration.saveFirstVisibleIndex
-                    }
-                  />
-                </>
-              )
+              </>
             ) : (
               <EmptyState
                 icon={Heart}
@@ -1146,6 +1103,33 @@ export default function FavoritesPage() {
   );
 }
 
+const RECENTLY_FAVORITED: SortConfig = { field: "starred", direction: "desc" };
+
+const albumColumnOptions: {
+  key: keyof AlbumColumnVisibility;
+  label: string;
+}[] = [
+  { key: "showIndex", label: "Row Number" },
+  { key: "artist", label: "Artist" },
+  { key: "year", label: "Year" },
+  { key: "songCount", label: "Songs" },
+  { key: "duration", label: "Duration" },
+  { key: "genre", label: "Genre" },
+  { key: "starred", label: "Favorited" },
+  { key: "rating", label: "Rating" },
+  { key: "dateAdded", label: "Date Added" },
+];
+
+const artistColumnOptions: {
+  key: keyof ArtistColumnVisibility;
+  label: string;
+}[] = [
+  { key: "showIndex", label: "Row Number" },
+  { key: "albumCount", label: "Albums" },
+  { key: "songCount", label: "Songs" },
+  { key: "starred", label: "Favorited" },
+];
+
 interface FavoritesMobileMenuProps {
   activeTab: "songs" | "albums" | "artists";
   onImport: () => void;
@@ -1154,8 +1138,6 @@ interface FavoritesMobileMenuProps {
   onSongSortChange: (config: SortConfig) => void;
   columnVisibility: ColumnVisibility;
   onColumnVisibilityChange: (visibility: ColumnVisibility) => void;
-  songViewMode: ViewMode;
-  onSongViewModeChange: (mode: ViewMode) => void;
   // Albums Sort & Columns
   albumSortConfig: SortConfig;
   onAlbumSortChange: (config: SortConfig) => void;
@@ -1172,82 +1154,6 @@ interface FavoritesMobileMenuProps {
   onArtistColumnVisibilityChange: (visibility: ArtistColumnVisibility) => void;
 }
 
-const songSortOptions = [
-  { value: "recommended", label: "Recommended" },
-  { value: "name", label: "Title" },
-  { value: "artist", label: "Artist" },
-  { value: "album", label: "Album" },
-  { value: "year", label: "Year" },
-  { value: "genre", label: "Genre" },
-  { value: "dateAdded", label: "Date Added" },
-  { value: "playCount", label: "Play Count" },
-  { value: "playStarts", label: "Play Starts" },
-  { value: "listeningTime", label: "Listening Time" },
-  { value: "recentPlays", label: "Recent Plays (30 days)" },
-  { value: "recentListeningTime", label: "Recent Listening Time (30 days)" },
-  { value: "likes", label: "Likes" },
-  { value: "lastPlayed", label: "Last Played" },
-  { value: "duration", label: "Duration" },
-  { value: "starred", label: "Favorited" },
-  { value: "rating", label: "Rating" },
-];
-
-const songColumnOptions = [
-  { key: "trackNumber", label: "Track Number" },
-  { key: "artist", label: "Artist" },
-  { key: "album", label: "Album" },
-  { key: "duration", label: "Duration" },
-  { key: "playCount", label: "Play Count" },
-  { key: "playStarts", label: "Play Starts" },
-  { key: "listeningTime", label: "Listening Time" },
-  { key: "likes", label: "Likes" },
-  { key: "dateAdded", label: "Date Added" },
-  { key: "lastPlayed", label: "Last Played" },
-  { key: "year", label: "Year" },
-  { key: "starred", label: "Favorited" },
-  { key: "genre", label: "Genre" },
-  { key: "bitRate", label: "Bit Rate" },
-  { key: "format", label: "Format" },
-  { key: "rating", label: "Rating" },
-];
-
-const albumSortOptions = [
-  { value: "recommended", label: "Recommended" },
-  { value: "name", label: "Name" },
-  { value: "artist", label: "Artist" },
-  { value: "year", label: "Year" },
-  { value: "genre", label: "Genre" },
-  { value: "dateAdded", label: "Date Added" },
-  { value: "starred", label: "Favorited" },
-  { value: "songCount", label: "Track Count" },
-  { value: "duration", label: "Duration" },
-];
-
-const albumColumnOptions = [
-  { key: "showIndex", label: "Row Number" },
-  { key: "artist", label: "Artist" },
-  { key: "year", label: "Year" },
-  { key: "songCount", label: "Songs" },
-  { key: "duration", label: "Duration" },
-  { key: "genre", label: "Genre" },
-  { key: "starred", label: "Favorited" },
-  { key: "rating", label: "Rating" },
-  { key: "dateAdded", label: "Date Added" },
-];
-
-const artistSortOptions = [
-  { value: "name", label: "Name" },
-  { value: "starred", label: "Favorited" },
-  { value: "albumCount", label: "Album Count" },
-];
-
-const artistColumnOptions = [
-  { key: "showIndex", label: "Row Number" },
-  { key: "albumCount", label: "Albums" },
-  { key: "songCount", label: "Songs" },
-  { key: "starred", label: "Favorited" },
-];
-
 function FavoritesMobileMenu({
   activeTab,
   onImport,
@@ -1255,8 +1161,6 @@ function FavoritesMobileMenu({
   onSongSortChange,
   columnVisibility,
   onColumnVisibilityChange,
-  songViewMode,
-  onSongViewModeChange,
   albumSortConfig,
   onAlbumSortChange,
   albumViewMode,
@@ -1272,66 +1176,43 @@ function FavoritesMobileMenu({
 }: FavoritesMobileMenuProps) {
   const [open, setOpen] = useState(false);
 
-  const handleSort = (field: SortField) => {
-    if (activeTab === "songs") {
-      if (songSortConfig.field === field) {
-        onSongSortChange({
-          field,
-          direction: songSortConfig.direction === "asc" ? "desc" : "asc",
-        });
-      } else {
-        onSongSortChange({ field, direction: "asc" });
-      }
-    } else if (activeTab === "albums") {
-      if (albumSortConfig.field === field) {
-        onAlbumSortChange({
-          field,
-          direction: albumSortConfig.direction === "asc" ? "desc" : "asc",
-        });
-      } else {
-        onAlbumSortChange({ field, direction: "asc" });
-      }
-    } else if (activeTab === "artists") {
-      if (artistSortConfig.field === field) {
-        onArtistSortChange({
-          field,
-          direction: artistSortConfig.direction === "asc" ? "desc" : "asc",
-        });
-      } else {
-        onArtistSortChange({ field, direction: "asc" });
-      }
-    }
-  };
-
-  const handleSongColumnToggle = (key: keyof ColumnVisibility) => {
-    onColumnVisibilityChange({
-      ...columnVisibility,
-      [key]: !columnVisibility[key],
-    });
-  };
-
-  const handleAlbumColumnToggle = (key: keyof AlbumColumnVisibility) => {
-    onAlbumColumnVisibilityChange({
-      ...albumColumnVisibility,
-      [key]: !albumColumnVisibility[key],
-    });
-  };
-
-  const handleArtistColumnToggle = (key: keyof ArtistColumnVisibility) => {
-    onArtistColumnVisibilityChange({
-      ...artistColumnVisibility,
-      [key]: !artistColumnVisibility[key],
-    });
-  };
-
-  const currentSortConfig =
-    activeTab === "songs"
-      ? songSortConfig
-      : activeTab === "albums"
-        ? albumSortConfig
-        : artistSortConfig;
-
-  const SortIcon = currentSortConfig.direction === "asc" ? ArrowUp : ArrowDown;
+  // Albums and artists: sort, columns (list view) and grid/list
+  const collection =
+    activeTab === "albums"
+      ? {
+          sortConfig: albumSortConfig,
+          onSortChange: onAlbumSortChange,
+          sortOptions: ALBUM_SORT_OPTIONS,
+          viewMode: albumViewMode,
+          onViewModeChange: onAlbumViewModeChange,
+          columns: albumColumnOptions.map((option) => ({
+            ...option,
+            checked: albumColumnVisibility[option.key],
+            toggle: () =>
+              onAlbumColumnVisibilityChange({
+                ...albumColumnVisibility,
+                [option.key]: !albumColumnVisibility[option.key],
+              }),
+          })),
+        }
+      : activeTab === "artists"
+        ? {
+            sortConfig: artistSortConfig,
+            onSortChange: onArtistSortChange,
+            sortOptions: ARTIST_SORT_OPTIONS,
+            viewMode: artistViewMode,
+            onViewModeChange: onArtistViewModeChange,
+            columns: artistColumnOptions.map((option) => ({
+              ...option,
+              checked: artistColumnVisibility[option.key],
+              toggle: () =>
+                onArtistColumnVisibilityChange({
+                  ...artistColumnVisibility,
+                  [option.key]: !artistColumnVisibility[option.key],
+                }),
+            })),
+          }
+        : null;
 
   return (
     <>
@@ -1357,134 +1238,85 @@ function FavoritesMobileMenu({
               Import Favorites
             </DrawerMenuItem>
             <DrawerMenuSeparator />
+            <SongListDrawerMenuItems
+              sortConfig={songSortConfig}
+              onSortChange={onSongSortChange}
+              sortOptions={LIBRARY_SONG_SORT_OPTIONS}
+              columnVisibility={columnVisibility}
+              onColumnVisibilityChange={onColumnVisibilityChange}
+            />
           </>
         )}
 
-        {/* Sort collapsible */}
-        <DrawerMenuCollapsible>
-          <DrawerMenuCollapsibleTrigger>
-            <ArrowUpDown className="w-4 h-4" />
-            Sort
-          </DrawerMenuCollapsibleTrigger>
-          <DrawerMenuCollapsibleContent>
-            {(activeTab === "songs"
-              ? songSortOptions
-              : activeTab === "albums"
-                ? albumSortOptions
-                : artistSortOptions
-            ).map((option) => (
-              <DrawerMenuItem
-                key={option.value}
-                onClick={() => handleSort(option.value as SortField)}
-              >
-                <span className="flex-1">{option.label}</span>
-                {currentSortConfig.field === option.value && (
-                  <SortIcon className="w-4 h-4 text-primary" />
-                )}
-              </DrawerMenuItem>
-            ))}
-          </DrawerMenuCollapsibleContent>
-        </DrawerMenuCollapsible>
+        {collection && (
+          <>
+            <DrawerMenuCollapsible>
+              <DrawerMenuCollapsibleTrigger>
+                <ArrowUpDown className="w-4 h-4" />
+                Sort
+              </DrawerMenuCollapsibleTrigger>
+              <DrawerMenuCollapsibleContent>
+                {collection.sortOptions.map((option) => (
+                  <DrawerMenuItem
+                    key={option.value}
+                    onClick={() =>
+                      collection.onSortChange(
+                        nextSortConfig(collection.sortConfig, option.value),
+                      )
+                    }
+                  >
+                    <span className="flex-1">{option.label}</span>
+                    {collection.sortConfig.field === option.value &&
+                      (!sortHasDirection(option.value) ? (
+                        <Check className="w-4 h-4 text-primary" />
+                      ) : collection.sortConfig.direction === "asc" ? (
+                        <ArrowUp className="w-4 h-4 text-primary" />
+                      ) : (
+                        <ArrowDown className="w-4 h-4 text-primary" />
+                      ))}
+                  </DrawerMenuItem>
+                ))}
+              </DrawerMenuCollapsibleContent>
+            </DrawerMenuCollapsible>
 
-        {/* Column visibility collapsible - only in list view */}
-        {((activeTab === "songs" && songViewMode === "list") ||
-          (activeTab === "albums" && albumViewMode === "list") ||
-          (activeTab === "artists" && artistViewMode === "list")) && (
-          <DrawerMenuCollapsible>
-            <DrawerMenuCollapsibleTrigger>
-              <Columns className="w-4 h-4" />
-              Columns
-            </DrawerMenuCollapsibleTrigger>
-            <DrawerMenuCollapsibleContent>
-              {activeTab === "songs" &&
-                songColumnOptions.map((option) => (
-                  <DrawerMenuCheckboxItem
-                    key={option.key}
-                    checked={
-                      columnVisibility[option.key as keyof ColumnVisibility]
-                    }
-                    onCheckedChange={() =>
-                      handleSongColumnToggle(
-                        option.key as keyof ColumnVisibility,
-                      )
-                    }
-                  >
-                    {option.label}
-                  </DrawerMenuCheckboxItem>
-                ))}
-              {activeTab === "albums" &&
-                albumColumnOptions.map((option) => (
-                  <DrawerMenuCheckboxItem
-                    key={option.key}
-                    checked={
-                      albumColumnVisibility[
-                        option.key as keyof AlbumColumnVisibility
-                      ]
-                    }
-                    onCheckedChange={() =>
-                      handleAlbumColumnToggle(
-                        option.key as keyof AlbumColumnVisibility,
-                      )
-                    }
-                  >
-                    {option.label}
-                  </DrawerMenuCheckboxItem>
-                ))}
-              {activeTab === "artists" &&
-                artistColumnOptions.map((option) => (
-                  <DrawerMenuCheckboxItem
-                    key={option.key}
-                    checked={
-                      artistColumnVisibility[
-                        option.key as keyof ArtistColumnVisibility
-                      ]
-                    }
-                    onCheckedChange={() =>
-                      handleArtistColumnToggle(
-                        option.key as keyof ArtistColumnVisibility,
-                      )
-                    }
-                  >
-                    {option.label}
-                  </DrawerMenuCheckboxItem>
-                ))}
-            </DrawerMenuCollapsibleContent>
-          </DrawerMenuCollapsible>
+            {collection.viewMode === "list" && (
+              <DrawerMenuCollapsible>
+                <DrawerMenuCollapsibleTrigger>
+                  <Columns className="w-4 h-4" />
+                  Columns
+                </DrawerMenuCollapsibleTrigger>
+                <DrawerMenuCollapsibleContent>
+                  {collection.columns.map((option) => (
+                    <DrawerMenuCheckboxItem
+                      key={option.key}
+                      checked={option.checked}
+                      onCheckedChange={option.toggle}
+                    >
+                      {option.label}
+                    </DrawerMenuCheckboxItem>
+                  ))}
+                </DrawerMenuCollapsibleContent>
+              </DrawerMenuCollapsible>
+            )}
+
+            <DrawerMenuSeparator />
+            <DrawerMenuLabel>View</DrawerMenuLabel>
+            <DrawerMenuItem onClick={() => collection.onViewModeChange("grid")}>
+              <Grid className="w-4 h-4" />
+              Grid
+              {collection.viewMode === "grid" && (
+                <Check className="w-4 h-4 ml-auto text-primary" />
+              )}
+            </DrawerMenuItem>
+            <DrawerMenuItem onClick={() => collection.onViewModeChange("list")}>
+              <List className="w-4 h-4" />
+              List
+              {collection.viewMode === "list" && (
+                <Check className="w-4 h-4 ml-auto text-primary" />
+              )}
+            </DrawerMenuItem>
+          </>
         )}
-
-        {/* View mode */}
-        <DrawerMenuSeparator />
-        <DrawerMenuLabel>View</DrawerMenuLabel>
-        <DrawerMenuItem
-          onClick={() => {
-            if (activeTab === "songs") onSongViewModeChange("grid");
-            else if (activeTab === "albums") onAlbumViewModeChange("grid");
-            else if (activeTab === "artists") onArtistViewModeChange("grid");
-          }}
-        >
-          <Grid className="w-4 h-4" />
-          Grid
-          {((activeTab === "songs" && songViewMode === "grid") ||
-            (activeTab === "albums" && albumViewMode === "grid") ||
-            (activeTab === "artists" && artistViewMode === "grid")) && (
-            <Check className="w-4 h-4 ml-auto text-primary" />
-          )}
-        </DrawerMenuItem>
-        <DrawerMenuItem
-          onClick={() => {
-            if (activeTab === "songs") onSongViewModeChange("list");
-            else if (activeTab === "albums") onAlbumViewModeChange("list");
-            else if (activeTab === "artists") onArtistViewModeChange("list");
-          }}
-        >
-          <List className="w-4 h-4" />
-          List
-          {((activeTab === "songs" && songViewMode === "list") ||
-            (activeTab === "albums" && albumViewMode === "list") ||
-            (activeTab === "artists" && artistViewMode === "list")) && (
-            <Check className="w-4 h-4 ml-auto text-primary" />
-          )}
-        </DrawerMenuItem>
       </DrawerMenu>
     </>
   );

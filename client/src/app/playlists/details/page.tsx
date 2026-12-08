@@ -23,9 +23,9 @@ import {
 } from "@/lib/hooks/use-playlist-sparse-pagination";
 import {
   applySearchTermsToQueueAtom,
-  playlistViewModeAtom,
-  playlistSortAtom,
+  playlistSortsAtom,
   playlistColumnVisibilityAtom,
+  PLAYLIST_ORDER,
 } from "@/lib/store/ui";
 import {
   startQueueAtom,
@@ -64,24 +64,15 @@ import {
   MobileFilterInput,
 } from "@/components/shared/song-list-toolbar";
 import { SongListHeader } from "@/components/shared/song-list-header";
-import {
-  VirtualizedGrid,
-  VirtualizedList,
-} from "@/components/shared/virtualized-grid";
-import {
-  SongRow,
-  SongRowSkeleton,
-  SongCard,
-  SongCardSkeleton,
-} from "@/components/browse/song-row";
+import { VirtualizedList } from "@/components/shared/virtualized-grid";
+import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
+import { useKeyedSort } from "@/lib/hooks/use-keyed-sort";
+import { PLAYLIST_SONG_SORT_OPTIONS } from "@/lib/sorting";
 import { MoveToPositionDialog } from "@/components/shared/move-to-position-dialog";
 import { useListReorder, type ListReorder } from "@/lib/hooks/use-list-reorder";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { EditPlaylistDialog } from "@/components/playlists/edit-playlist-dialog";
-import {
-  MissingEntryRow,
-  MissingEntryCard,
-} from "@/components/playlists/missing-entry-row";
+import { MissingEntryRow } from "@/components/playlists/missing-entry-row";
 import { RefineMatchDialog } from "@/components/playlists/refine-match-dialog";
 import { MassResolveDialog } from "@/components/playlists/mass-resolve-dialog";
 import { AddSongToPlaylistDialog } from "@/components/playlists/add-song-dialog";
@@ -186,11 +177,12 @@ function PlaylistDetailContent() {
     useState(false);
 
   // View settings
-  const [viewMode, setViewMode] = useAtom(playlistViewModeAtom);
-  const [sortConfig, setSortConfig] = useAtom(playlistSortAtom);
-  const effectiveSortConfig = isOfflineMode
-    ? ({ field: "custom", direction: "asc" } as const)
-    : sortConfig;
+  const [sortConfig, setSortConfig] = useKeyedSort(
+    playlistSortsAtom,
+    playlistId,
+    PLAYLIST_ORDER,
+  );
+  const effectiveSortConfig = isOfflineMode ? PLAYLIST_ORDER : sortConfig;
   const handleSortConfigChange = (nextSortConfig: typeof sortConfig) => {
     if (isOfflineMode) {
       toast.info(
@@ -226,7 +218,6 @@ function PlaylistDetailContent() {
       effectiveSortConfig.field,
       effectiveSortConfig.direction,
       debouncedFilter,
-      viewMode,
     ],
     pageSize: PAGE_SIZE,
     fetchPage: async (offset) => {
@@ -238,7 +229,7 @@ function PlaylistDetailContent() {
         sort: effectiveSortConfig.field,
         sortDir: effectiveSortConfig.direction,
         filter: debouncedFilter.trim() || undefined,
-        inlineImages: viewMode === "grid" ? "medium" : "small",
+        inlineImages: "small",
       });
     },
     enabled: isReady && !!playlistId && !isOfflineMode,
@@ -341,7 +332,7 @@ function PlaylistDetailContent() {
   };
 
   // Convert entries to display items, including the server-provided songIndex
-  // Keep undefined slots for sparse pagination - VirtualizedGrid/List will render skeletons
+  // Keep undefined slots for sparse pagination - VirtualizedList will render skeletons
   const displayItems: (DisplayItem | undefined)[] = allEntries.map((entry) => {
     if (entry === undefined) {
       return undefined;
@@ -718,8 +709,7 @@ function PlaylistDetailContent() {
   const canReorder =
     canModify &&
     effectiveSortConfig.field === "custom" &&
-    !debouncedFilter.trim() &&
-    viewMode === "list";
+    !debouncedFilter.trim();
   const reorder = useListReorder({
     count: displayItems.length,
     getScrollElement: () => document.getElementById("main-scroll-container"),
@@ -1210,12 +1200,10 @@ function PlaylistDetailContent() {
             filterPlaceholder="Filter playlist..."
             sortConfig={effectiveSortConfig}
             onSortChange={handleSortConfigChange}
+            sortOptions={PLAYLIST_SONG_SORT_OPTIONS}
+            defaultSort={PLAYLIST_ORDER}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-            showCustomSort
-            showAddedToPlaylist
           />
         }
         mobileFilter={
@@ -1240,10 +1228,7 @@ function PlaylistDetailContent() {
             }
             sortConfig={effectiveSortConfig}
             onSortChange={handleSortConfigChange}
-            showCustomSort
-            showAddedToPlaylist
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
+            sortOptions={PLAYLIST_SONG_SORT_OPTIONS}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
           />
@@ -1297,150 +1282,46 @@ function PlaylistDetailContent() {
       {/* Track list */}
       <div className={cn("px-4 lg:px-6 py-4", hasSelection && "select-none")}>
         {isLoading ? (
-          viewMode === "grid" ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <SongCardSkeleton key={i} />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {Array.from({ length: 10 }).map((_, i) => (
-                <SongRowSkeleton key={i} showCover showIndex />
-              ))}
-            </div>
-          )
+          <div className="space-y-1">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <SongRowSkeleton key={i} showCover showIndex />
+            ))}
+          </div>
         ) : filteredCount > 0 || displayItems.length > 0 ? (
-          viewMode === "grid" ? (
-            <VirtualizedGrid
+          <>
+            <SongListHeader
+              columnVisibility={columnVisibility}
+              showCover
+              sortConfig={effectiveSortConfig}
+              onSortChange={handleSortConfigChange}
+            />
+            <VirtualizedList
               items={displayItems}
               totalCount={filteredCount}
-              renderItem={(item, _index) => {
-                if (item.type === "missing") {
-                  const missingId = `missing-${item.entryId}`;
-                  // If the entry has song data (from disabled library), extract it
-                  const songData = item.entry.song
-                    ? {
-                        title: item.entry.song.title,
-                        artist: item.entry.song.artist,
-                        album: item.entry.song.album,
-                      }
-                    : null;
-                  return (
-                    <MissingEntryCard
-                      playlistId={playlistId!}
-                      entryId={item.entryId}
-                      position={item.position}
-                      missing={item.entry.missing}
-                      song={songData}
-                      entryType={
-                        item.entry.entryType === "notFound"
-                          ? "notFound"
-                          : "missing"
-                      }
-                      isSelected={isMissingSelected(missingId)}
-                      isSelectionMode={totalSelectedCount > 0}
-                      onSelect={handleMissingSelect}
-                      onRemove={
-                        canModify ? handleRemoveMissingEntry : undefined
-                      }
-                      showMoveToPosition={
-                        canModify && effectiveSortConfig.field === "custom"
-                      }
-                      onMoveToPosition={
-                        canModify ? handleMissingMoveToPosition : undefined
-                      }
-                      onMatched={canModify ? refreshPlaylistData : undefined}
-                    />
-                  );
-                }
-                // Song item
-                const songItem = item as Extract<typeof item, { type: "song" }>;
-                return (
-                  <SongCard
-                    song={songItem.song}
-                    index={songItem.position}
-                    inlineImagesRequested
-                    queueSource={playlistQueueSource}
-                    href={
-                      isOfflineMode
-                        ? `/playlists/details?id=${playlistId}`
-                        : undefined
-                    }
-                    artistHref={
-                      isOfflineMode
-                        ? `/playlists/details?id=${playlistId}`
-                        : undefined
-                    }
-                    isSelected={isSelected(songItem.song.id)}
-                    isSelectionMode={totalSelectedCount > 0}
-                    onSelect={handleSongSelect}
-                    isCurrentQueuePosition={
-                      isPlaylistInQueue
-                        ? isCurrentQueuePosition(
-                            songItem.songIndex,
-                            songItem.song.id,
-                            songItem.entryId,
-                          )
-                        : undefined
-                    }
-                    showMoveToPosition={
-                      canModify && effectiveSortConfig.field === "custom"
-                    }
-                    onMoveToPosition={
-                      canModify ? handleSongMoveToPosition : undefined
-                    }
-                    showRefineMatch={canModify && !!songItem.missing}
-                    onRefineMatch={canModify ? handleRefineMatch : undefined}
-                    showUnmatch={canModify && !!songItem.missing}
-                    onUnmatch={canModify ? handleUnmatch : undefined}
-                  />
-                );
-              }}
-              renderSkeleton={() => <SongCardSkeleton />}
+              renderItem={(item, index) => (
+                <ReorderableRow
+                  index={index}
+                  reorder={canReorder ? reorder : null}
+                  label={
+                    item.type === "song"
+                      ? item.song.title
+                      : (item.entry.missing?.title ?? "missing track")
+                  }
+                >
+                  {renderListItem(item)}
+                </ReorderableRow>
+              )}
+              renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
               getItemKey={(item, _index) =>
                 item.type === "song"
                   ? `${item.position}-${item.song.id}`
                   : `missing-${item.position}`
               }
+              estimateItemHeight={56}
               ensureRange={ensureRange}
             />
-          ) : (
-            <>
-              <SongListHeader
-                columnVisibility={columnVisibility}
-                showCover
-                sortConfig={effectiveSortConfig}
-                onSortChange={handleSortConfigChange}
-              />
-              <VirtualizedList
-                items={displayItems}
-                totalCount={filteredCount}
-                renderItem={(item, index) => (
-                  <ReorderableRow
-                    index={index}
-                    reorder={canReorder ? reorder : null}
-                    label={
-                      item.type === "song"
-                        ? item.song.title
-                        : (item.entry.missing?.title ?? "missing track")
-                    }
-                  >
-                    {renderListItem(item)}
-                  </ReorderableRow>
-                )}
-                renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
-                getItemKey={(item, _index) =>
-                  item.type === "song"
-                    ? `${item.position}-${item.song.id}`
-                    : `missing-${item.position}`
-                }
-                estimateItemHeight={56}
-                ensureRange={ensureRange}
-              />
-              {reorder.overlay}
-            </>
-          )
+            {reorder.overlay}
+          </>
         ) : totalEntries > 0 ? (
           <EmptyFilterState message="No songs match your filter" />
         ) : (

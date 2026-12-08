@@ -48,7 +48,6 @@ test.describe("Keyboard shortcuts", () => {
     authenticatedPage: page,
   }) => {
     await page.goto("/library/songs");
-    await page.getByRole("button", { name: /list view/i }).click();
     const row = page.getByTestId("song-row").first();
     await expect(row).toBeVisible();
     await expect(volumeThumb(page)).toBeVisible();
@@ -71,13 +70,14 @@ test.describe("Keyboard shortcuts", () => {
   test("Space presses the focused button instead of toggling playback", async ({
     authenticatedPage: page,
   }) => {
-    await page.goto("/library/songs");
+    await page.goto("/library/albums");
     await waitForLibraryContent(page);
+    await page.getByRole("button", { name: /grid view/i }).click();
     const listView = page.getByRole("button", { name: /list view/i });
     await listView.focus();
     await page.keyboard.press("Space");
     // The button switched the view, so Space reached it.
-    await expect(page.getByTestId("song-row").first()).toBeVisible();
+    await expect(listView).toHaveAttribute("aria-pressed", "true");
   });
 
   test("letters and Space type into text fields inside a shadow root", async ({

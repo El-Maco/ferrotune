@@ -112,7 +112,7 @@ class AlbumDetailViewModelTest {
     }
 
     @Test
-    fun `unsupported stored sort field falls back to custom order`() {
+    fun `unsupported stored sort field falls back to track order`() {
         val api = preferencesApi().apply {
             preferenceValues[ViewSortKey.ALBUM_DETAIL.preferenceKey] = JsonPrimitive(
                 """{"field":"addedToPlaylist","direction":"sideways"}""",
@@ -121,7 +121,7 @@ class AlbumDetailViewModelTest {
 
         val viewModel = viewModel(api = api)
 
-        assertEquals(CUSTOM_SORT, viewModel.uiState.value.sort)
+        assertEquals("trackNumber", viewModel.uiState.value.sort)
         assertEquals(SortDir.ASC, viewModel.uiState.value.sortDir)
     }
 

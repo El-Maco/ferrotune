@@ -7,6 +7,7 @@ import {
   Grid,
   List,
   Columns,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,38 +21,18 @@ import {
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
 import { hapticSelection, hapticTap, hapticToggle } from "@/lib/utils/haptic";
+import {
+  nextSortConfig,
+  sortHasDirection,
+  type SortOption,
+} from "@/lib/sorting";
 import type {
+  SortConfig,
   SortField,
-  SortDirection,
   ViewMode,
   AlbumColumnVisibility,
   ArtistColumnVisibility,
 } from "@/lib/store/ui";
-
-export interface SortConfig {
-  field: SortField;
-  direction: SortDirection;
-}
-
-// Sort options for albums
-const albumSortOptions: { value: SortField; label: string }[] = [
-  { value: "recommended", label: "Recommended" },
-  { value: "name", label: "Name" },
-  { value: "artist", label: "Artist" },
-  { value: "year", label: "Year" },
-  { value: "genre", label: "Genre" },
-  { value: "dateAdded", label: "Date Added" },
-  { value: "starred", label: "Favorited" },
-  { value: "songCount", label: "Track Count" },
-  { value: "duration", label: "Duration" },
-];
-
-// Sort options for artists
-const artistSortOptions: { value: SortField; label: string }[] = [
-  { value: "name", label: "Name" },
-  { value: "starred", label: "Favorited" },
-  { value: "albumCount", label: "Album Count" },
-];
 
 // Column options for albums in list view
 const albumColumnOptions: {
@@ -89,12 +70,13 @@ interface MediaListToolbarProps {
   // Sort
   sortConfig: SortConfig;
   onSortChange: (config: SortConfig) => void;
+  sortOptions: readonly SortOption[];
 
   // View mode
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
 
-  // Media type determines available sort options
+  // Media type determines the column options
   mediaType: "album" | "artist";
 
   // Column visibility (optional, only for list view)
@@ -108,7 +90,6 @@ interface MediaListToolbarProps {
   showSort?: boolean;
   showViewMode?: boolean;
   showColumns?: boolean;
-  showRecommendedSort?: boolean;
 }
 
 export function MediaListToolbar({
@@ -117,6 +98,7 @@ export function MediaListToolbar({
   filterPlaceholder = "Filter...",
   sortConfig,
   onSortChange,
+  sortOptions,
   viewMode,
   onViewModeChange,
   mediaType,
@@ -126,24 +108,13 @@ export function MediaListToolbar({
   showSort = true,
   showViewMode = true,
   showColumns = true,
-  showRecommendedSort = false,
 }: MediaListToolbarProps) {
-  const sortOptions = (
-    mediaType === "album" ? albumSortOptions : artistSortOptions
-  ).filter((option) => showRecommendedSort || option.value !== "recommended");
   const columnOptions =
     mediaType === "album" ? albumColumnOptions : artistColumnOptions;
 
   const handleSort = (field: SortField) => {
     hapticSelection();
-    if (sortConfig.field === field) {
-      onSortChange({
-        field,
-        direction: sortConfig.direction === "asc" ? "desc" : "asc",
-      });
-    } else {
-      onSortChange({ field, direction: "asc" });
-    }
+    onSortChange(nextSortConfig(sortConfig, field));
   };
 
   const handleColumnToggle = (key: string) => {
@@ -212,9 +183,12 @@ export function MediaListToolbar({
                 className="flex items-center justify-between"
               >
                 <span>{option.label}</span>
-                {sortConfig.field === option.value && (
-                  <SortIcon className="w-4 h-4 text-primary" />
-                )}
+                {sortConfig.field === option.value &&
+                  (sortHasDirection(option.value) ? (
+                    <SortIcon className="w-4 h-4 text-primary" />
+                  ) : (
+                    <Check className="w-4 h-4 text-primary" />
+                  ))}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

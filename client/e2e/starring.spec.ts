@@ -23,11 +23,6 @@ async function openTestAlbumDetails(page: Page) {
 }
 
 async function showFavoritedColumn(page: Page) {
-  const listViewButton = page.getByRole("button", { name: /list view/i });
-  if ((await listViewButton.getAttribute("aria-pressed")) !== "true") {
-    await listViewButton.click();
-  }
-
   await page.getByRole("button", { name: /toggle columns/i }).click();
 
   const columnMenu = page.locator('[data-slot="dropdown-menu-content"]');

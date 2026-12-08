@@ -1,5 +1,8 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.network.apiValue
 import androidx.compose.material.icons.filled.Timeline
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
@@ -71,7 +74,7 @@ import com.ferrotune.core.network.generated.QueueSourceRequest
 import com.ferrotune.core.network.generated.SongResponse
 import com.ferrotune.feature.library.data.LIBRARY_PAGE_SIZE
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -96,7 +99,7 @@ private val HISTORY_ICON_GRADIENT = listOf(Color(0xFFA855F7), Color(0xFF6B21A8))
 
 data class HistoryUiState(
     val filter: String = "",
-    val songSort: SongSort = SongSort.LAST_PLAYED,
+    val songSort: SongSortField = SongSortField.LAST_PLAYED,
     val songSortDir: SortDir = SortDir.DESC,
 )
 
@@ -119,11 +122,11 @@ class HistoryViewModel @Inject constructor(
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
             val stored = viewSortPreferences.config(
                 ViewSortKey.HISTORY,
-                ViewSortConfig(SongSort.LAST_PLAYED.apiValue, SortDir.DESC.apiValue),
+                ViewSortConfig(SongSortField.LAST_PLAYED.apiValue, SortDir.DESC.apiValue),
             )
             state.update {
                 it.copy(
-                    songSort = SongSort.fromApiValue(stored.field) ?: SongSort.LAST_PLAYED,
+                    songSort = sortFieldOf<SongSortField>(stored.field) ?: SongSortField.LAST_PLAYED,
                     songSortDir = SortDir.fromApiValue(stored.direction) ?: SortDir.DESC,
                 )
             }
@@ -153,8 +156,8 @@ class HistoryViewModel @Inject constructor(
     }
 
     fun selectSort(key: String) {
-        val sort = SongSort.fromApiValue(key) ?: return
-        state.update { it.copy(songSort = sort) }
+        val sort = sortFieldOf<SongSortField>(key) ?: return
+        state.update { it.copy(songSort = sort, songSortDir = SortDir.defaultFor(key)) }
         persistSort()
     }
 
@@ -354,7 +357,7 @@ fun HistoryScreen(
             extraContent = {
                 SongColumnsMenuRow(songColumns)
                 SortSheetSection(
-                    options = ALL_SONG_SORT_OPTIONS,
+                    options = SortOptions.songs,
                     selectedKey = state.songSort.apiValue,
                     ascending = state.songSortDir == SortDir.ASC,
                     onSelect = viewModel::selectSort,

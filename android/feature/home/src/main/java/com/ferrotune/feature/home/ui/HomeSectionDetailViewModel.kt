@@ -7,6 +7,11 @@ import com.ferrotune.core.actions.UserMessages
 import com.ferrotune.core.media.PlaybackStarter
 import kotlinx.serialization.json.JsonElement
 import com.ferrotune.core.media.QueueStartSpec
+import com.ferrotune.core.network.KeyedViewSortKey
+import com.ferrotune.core.network.SORT_PREFERENCES_TIMEOUT_MS
+import com.ferrotune.core.network.ViewSortConfig
+import com.ferrotune.core.network.ViewSortPreferencesRepository
+import com.ferrotune.core.network.select
 import com.ferrotune.core.network.generated.AlbumResponse
 import com.ferrotune.core.network.generated.ContinueListeningEntry
 import com.ferrotune.core.network.generated.SongResponse
@@ -22,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class HomeSectionDetailUiState(
     val loading: Boolean = true,
@@ -31,6 +37,8 @@ data class HomeSectionDetailUiState(
     val albums: List<AlbumResponse> = emptyList(),
     val entries: List<ContinueListeningEntry> = emptyList(),
     val queueFilters: Map<String, JsonElement> = emptyMap(),
+    /** The section's chosen order; null while loading or for sections without a sort. */
+    val sort: ViewSortConfig? = null,
 )
 
 @HiltViewModel
@@ -41,6 +49,7 @@ class HomeSectionDetailViewModel @Inject constructor(
     private val sectionLoader: HomeSectionLoader,
     private val sessionStarter: PlaybackStarter,
     private val messages: UserMessages,
+    private val viewSortPreferences: ViewSortPreferencesRepository,
 ) : ViewModel() {
 
     private val sectionId: String = checkNotNull(savedStateHandle["sectionId"]) {
@@ -65,11 +74,18 @@ class HomeSectionDetailViewModel @Inject constructor(
                     state.update { it.copy(loading = false, error = "Section not found") }
                     return@launch
                 }
-                val data = sectionLoader.load(section, size = MAX_SECTION_ITEMS)
+                val sort = state.value.sort ?: homeSectionSort(section)?.let { spec ->
+                    withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
+                    viewSortPreferences.config(KeyedViewSortKey.HOME_SECTION, section.id, spec.default)
+                        .takeIf { stored -> spec.options.any { it.key == stored.field } }
+                        ?: spec.default
+                }
+                val data = sectionLoader.load(section, size = MAX_SECTION_ITEMS, sort = sort)
                 state.update {
                     it.copy(
                         loading = false,
                         section = section,
+                        sort = sort,
                         songs = data.songs,
                         albums = data.albums,
                         entries = data.entries,
@@ -84,16 +100,29 @@ class HomeSectionDetailViewModel @Inject constructor(
         }
     }
 
+    /** Picks a sort field: a new one starts in its default direction, the active one flips. */
+    fun selectSort(field: String) {
+        val current = state.value
+        val section = current.section ?: return
+        val spec = homeSectionSort(section) ?: return
+        val next = (current.sort ?: spec.default).select(field)
+        state.update { it.copy(sort = next) }
+        viewModelScope.launch {
+            viewSortPreferences.setSort(KeyedViewSortKey.HOME_SECTION, section.id, next, spec.default)
+        }
+        load()
+    }
+
     fun playAll(shuffle: Boolean) {
         val current = state.value
         val section = current.section ?: return
-        startQueue(homeSectionQueueSpec(section, shuffle, current.queueFilters))
+        startQueue(homeSectionQueueSpec(section, shuffle, current.queueFilters, current.sort))
     }
 
     fun playSong(song: SongResponse, position: Int) {
         val current = state.value
         val section = current.section ?: return
-        startQueue(homeSectionSongQueueSpec(section, current.queueFilters, song.id, position))
+        startQueue(homeSectionSongQueueSpec(section, current.queueFilters, song.id, position, current.sort))
     }
 
     fun playAlbum(album: AlbumResponse) {

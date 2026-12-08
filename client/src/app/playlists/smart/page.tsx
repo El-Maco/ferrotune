@@ -10,9 +10,9 @@ import { useTrackSelection } from "@/lib/hooks/use-track-selection";
 import { useSparsePagination } from "@/lib/hooks/use-sparse-pagination";
 import {
   applySearchTermsToQueueAtom,
-  playlistViewModeAtom,
-  playlistSortAtom,
-  playlistColumnVisibilityAtom,
+  smartPlaylistSortsAtom,
+  smartPlaylistColumnVisibilityAtom,
+  PLAYLIST_ORDER,
 } from "@/lib/store/ui";
 import {
   startQueueAtom,
@@ -47,16 +47,10 @@ import {
   MobileFilterInput,
 } from "@/components/shared/song-list-toolbar";
 import { SongListHeader } from "@/components/shared/song-list-header";
-import {
-  VirtualizedGrid,
-  VirtualizedList,
-} from "@/components/shared/virtualized-grid";
-import {
-  SongRow,
-  SongRowSkeleton,
-  SongCard,
-  SongCardSkeleton,
-} from "@/components/browse/song-row";
+import { VirtualizedList } from "@/components/shared/virtualized-grid";
+import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
+import { useKeyedSort } from "@/lib/hooks/use-keyed-sort";
+import { SMART_PLAYLIST_SONG_SORT_OPTIONS } from "@/lib/sorting";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { SmartPlaylistDialog } from "@/components/playlists/smart-playlist-dialog";
 import {
@@ -90,10 +84,13 @@ function SmartPlaylistPageContent() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const debouncedFilter = useDebounce(filter, 200);
-  const [viewMode, setViewMode] = useAtom(playlistViewModeAtom);
-  const [sortConfig, setSortConfig] = useAtom(playlistSortAtom);
+  const [sortConfig, setSortConfig] = useKeyedSort(
+    smartPlaylistSortsAtom,
+    id,
+    PLAYLIST_ORDER,
+  );
   const [columnVisibility, setColumnVisibility] = useAtom(
-    playlistColumnVisibilityAtom,
+    smartPlaylistColumnVisibilityAtom,
   );
 
   // Random order continues across pages only with one seed for every page
@@ -112,7 +109,6 @@ function SmartPlaylistPageContent() {
     queryKey: [
       "smartPlaylistSongs",
       id,
-      viewMode,
       debouncedFilter,
       sortConfig.field,
       sortConfig.direction,
@@ -125,8 +121,7 @@ function SmartPlaylistPageContent() {
       const response = await client.getSmartPlaylistSongs(id, {
         offset,
         count: PAGE_SIZE,
-        // Use medium thumbnails for grid view, small for list view
-        inlineImages: viewMode === "grid" ? "medium" : "small",
+        inlineImages: "small",
         // Server-side filtering and sorting
         filter: debouncedFilter || undefined,
         sortField: sortConfig.field,
@@ -392,11 +387,10 @@ function SmartPlaylistPageContent() {
             filterPlaceholder="Filter songs..."
             sortConfig={sortConfig}
             onSortChange={setSortConfig}
+            sortOptions={SMART_PLAYLIST_SONG_SORT_OPTIONS}
+            defaultSort={PLAYLIST_ORDER}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-            showCustomSort={true}
           />
         }
         mobileFilter={
@@ -412,9 +406,7 @@ function SmartPlaylistPageContent() {
             onDeletePlaylist={() => setDeleteDialogOpen(true)}
             sortConfig={sortConfig}
             onSortChange={setSortConfig}
-            showCustomSort
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
+            sortOptions={SMART_PLAYLIST_SONG_SORT_OPTIONS}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
           />
@@ -459,86 +451,56 @@ function SmartPlaylistPageContent() {
 
       <div className="px-4 lg:px-6 pb-32">
         {isLoading ? (
-          viewMode === "grid" ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <SongCardSkeleton key={i} />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {Array.from({ length: 10 }).map((_, i) => (
-                <SongRowSkeleton key={i} />
-              ))}
-            </div>
-          )
+          <div className="space-y-1">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <SongRowSkeleton key={i} />
+            ))}
+          </div>
         ) : totalCount > 0 || songs.length > 0 ? (
-          viewMode === "grid" ? (
-            <VirtualizedGrid
+          <>
+            <SongListHeader
+              columnVisibility={columnVisibility}
+              showCover
+              sortConfig={sortConfig}
+              onSortChange={setSortConfig}
+            />
+            <VirtualizedList
               items={songs}
               totalCount={totalCount || undefined}
               renderItem={(song: Song, index: number) => (
-                <SongCard
+                <SongRow
                   song={song}
-                  index={index}
+                  index={columnVisibility.trackNumber ? index : undefined}
+                  showCover
                   inlineImagesRequested
                   queueSource={smartPlaylistQueueSource}
                   isSelected={isSelected(song.id)}
                   isSelectionMode={hasSelection}
                   onSelect={handleSelect}
                   isCurrentQueuePosition={getIsCurrentQueuePosition(index)}
+                  showAlbum={columnVisibility.album}
+                  showArtist={columnVisibility.artist}
+                  showDuration={columnVisibility.duration}
+                  showPlayCount={columnVisibility.playCount}
+                  showPlayStarts={columnVisibility.playStarts}
+                  showListeningTime={columnVisibility.listeningTime}
+                  showLikes={columnVisibility.likes}
+                  showYear={columnVisibility.year}
+                  showDateAdded={columnVisibility.dateAdded}
+                  showLastPlayed={columnVisibility.lastPlayed}
+                  showStarred={columnVisibility.starred}
+                  showGenre={columnVisibility.genre}
+                  showBitRate={columnVisibility.bitRate}
+                  showFormat={columnVisibility.format}
+                  showRating={columnVisibility.rating}
                 />
               )}
-              renderSkeleton={() => <SongCardSkeleton />}
+              renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
               getItemKey={(song: Song) => song.id}
+              estimateItemHeight={56}
               ensureRange={ensureRange}
             />
-          ) : (
-            <>
-              <SongListHeader
-                columnVisibility={columnVisibility}
-                showCover
-                sortConfig={sortConfig}
-                onSortChange={setSortConfig}
-              />
-              <VirtualizedList
-                items={songs}
-                totalCount={totalCount || undefined}
-                renderItem={(song: Song, index: number) => (
-                  <SongRow
-                    song={song}
-                    index={columnVisibility.trackNumber ? index : undefined}
-                    showCover
-                    inlineImagesRequested
-                    queueSource={smartPlaylistQueueSource}
-                    isSelected={isSelected(song.id)}
-                    isSelectionMode={hasSelection}
-                    onSelect={handleSelect}
-                    isCurrentQueuePosition={getIsCurrentQueuePosition(index)}
-                    showAlbum={columnVisibility.album}
-                    showArtist={columnVisibility.artist}
-                    showDuration={columnVisibility.duration}
-                    showPlayCount={columnVisibility.playCount}
-                    showPlayStarts={columnVisibility.playStarts}
-                    showListeningTime={columnVisibility.listeningTime}
-                    showLikes={columnVisibility.likes}
-                    showYear={columnVisibility.year}
-                    showDateAdded={columnVisibility.dateAdded}
-                    showLastPlayed={columnVisibility.lastPlayed}
-                    showStarred={columnVisibility.starred}
-                    showGenre={columnVisibility.genre}
-                    showBitRate={columnVisibility.bitRate}
-                    showFormat={columnVisibility.format}
-                    showRating={columnVisibility.rating}
-                  />
-                )}
-                renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
-                getItemKey={(song: Song) => song.id}
-                estimateItemHeight={56}
-                ensureRange={ensureRange}
-              />
-            </>
-          )
+          </>
         ) : debouncedFilter ? (
           <EmptyState
             icon={Sparkles}

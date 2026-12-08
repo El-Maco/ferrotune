@@ -10,10 +10,11 @@ import { useTrackSelection } from "@/lib/hooks/use-track-selection";
 import { startQueueAtom, type QueueSourceType } from "@/lib/store/server-queue";
 import {
   applySearchTermsToQueueAtom,
-  playlistViewModeAtom,
   historySortAtom,
-  playlistColumnVisibilityAtom,
+  historyColumnVisibilityAtom,
+  type SortConfig,
 } from "@/lib/store/ui";
+import { SONG_SORT_OPTIONS } from "@/lib/sorting";
 import { getClient } from "@/lib/api/client";
 import { queueTextFilter } from "@/lib/queue/source-filters";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,21 +22,18 @@ import { DetailHeader } from "@/components/shared/detail-header";
 import { ActionBar } from "@/components/shared/action-bar";
 import { EmptyState, EmptyFilterState } from "@/components/shared/empty-state";
 import { SongListToolbar } from "@/components/shared/song-list-toolbar";
-import {
-  VirtualizedGrid,
-  VirtualizedList,
-} from "@/components/shared/virtualized-grid";
-import {
-  SongRow,
-  SongRowSkeleton,
-  SongCard,
-  SongCardSkeleton,
-} from "@/components/browse/song-row";
+import { VirtualizedList } from "@/components/shared/virtualized-grid";
+import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { SongListHeader } from "@/components/shared/song-list-header";
 import { formatCount, formatTotalDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import type { Song } from "@/lib/api/types";
+
+const LAST_PLAYED_FIRST: SortConfig = {
+  field: "lastPlayed",
+  direction: "desc",
+};
 
 export default function HistoryPage() {
   const { isReady, isLoading: authLoading } = useAuth({
@@ -48,10 +46,9 @@ export default function HistoryPage() {
   // Filter and view settings
   const [filter, setFilter] = useState("");
   const debouncedFilter = useDebounce(filter, 300);
-  const [viewMode, setViewMode] = useAtom(playlistViewModeAtom);
   const [sortConfig, setSortConfig] = useAtom(historySortAtom);
   const [columnVisibility, setColumnVisibility] = useAtom(
-    playlistColumnVisibilityAtom,
+    historyColumnVisibilityAtom,
   );
 
   // Restore scroll position when navigating back to this page
@@ -64,7 +61,6 @@ export default function HistoryPage() {
       sortConfig.field,
       sortConfig.direction,
       debouncedFilter,
-      viewMode, // Include view mode for proper thumbnail size
     ],
     queryFn: async () => {
       const client = getClient();
@@ -75,7 +71,7 @@ export default function HistoryPage() {
         sortDir:
           sortConfig.field !== "custom" ? sortConfig.direction : undefined,
         filter: debouncedFilter.trim() || undefined,
-        inlineImages: viewMode === "grid" ? "medium" : "small",
+        inlineImages: "small",
       });
       return response.playHistory;
     },
@@ -228,10 +224,10 @@ export default function HistoryPage() {
             filterPlaceholder="Filter history..."
             sortConfig={sortConfig}
             onSortChange={setSortConfig}
+            sortOptions={SONG_SORT_OPTIONS}
+            defaultSort={LAST_PLAYED_FIRST}
             columnVisibility={columnVisibility}
             onColumnVisibilityChange={setColumnVisibility}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
           />
         }
       />
@@ -239,67 +235,48 @@ export default function HistoryPage() {
       {/* Track list */}
       <div className={cn("px-4 lg:px-6 py-4", hasSelection && "select-none")}>
         {displaySongs.length > 0 ? (
-          viewMode === "grid" ? (
-            <VirtualizedGrid
+          <>
+            <SongListHeader
+              columnVisibility={columnVisibility}
+              showIndex
+              showCover
+              sortConfig={sortConfig}
+              onSortChange={setSortConfig}
+            />
+            <VirtualizedList
               items={displaySongs}
               renderItem={(song, index) => (
-                <SongCard
+                <SongRow
                   song={song}
-                  index={index}
+                  index={columnVisibility.trackNumber ? index : undefined}
+                  showCover
                   inlineImagesRequested
+                  showArtist={columnVisibility.artist}
+                  showAlbum={columnVisibility.album}
+                  showDuration={columnVisibility.duration}
+                  showPlayCount={columnVisibility.playCount}
+                  showPlayStarts={columnVisibility.playStarts}
+                  showListeningTime={columnVisibility.listeningTime}
+                  showLikes={columnVisibility.likes}
+                  showYear={columnVisibility.year}
+                  showDateAdded={columnVisibility.dateAdded}
+                  showLastPlayed={columnVisibility.lastPlayed}
+                  showStarred={columnVisibility.starred}
+                  showGenre={columnVisibility.genre}
+                  showBitRate={columnVisibility.bitRate}
+                  showFormat={columnVisibility.format}
+                  showRating={columnVisibility.rating}
                   queueSource={historyQueueSource}
                   isSelected={isSelected(song.id)}
                   isSelectionMode={hasSelection}
                   onSelect={handleSelect}
                 />
               )}
-              renderSkeleton={() => <SongCardSkeleton />}
+              renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
               getItemKey={(song) => song.id}
+              estimateItemHeight={56}
             />
-          ) : (
-            <>
-              <SongListHeader
-                columnVisibility={columnVisibility}
-                showIndex
-                showCover
-                sortConfig={sortConfig}
-                onSortChange={setSortConfig}
-              />
-              <VirtualizedList
-                items={displaySongs}
-                renderItem={(song, index) => (
-                  <SongRow
-                    song={song}
-                    index={columnVisibility.trackNumber ? index : undefined}
-                    showCover
-                    inlineImagesRequested
-                    showArtist={columnVisibility.artist}
-                    showAlbum={columnVisibility.album}
-                    showDuration={columnVisibility.duration}
-                    showPlayCount={columnVisibility.playCount}
-                    showPlayStarts={columnVisibility.playStarts}
-                    showListeningTime={columnVisibility.listeningTime}
-                    showLikes={columnVisibility.likes}
-                    showYear={columnVisibility.year}
-                    showDateAdded={columnVisibility.dateAdded}
-                    showLastPlayed={columnVisibility.lastPlayed}
-                    showStarred={columnVisibility.starred}
-                    showGenre={columnVisibility.genre}
-                    showBitRate={columnVisibility.bitRate}
-                    showFormat={columnVisibility.format}
-                    showRating={columnVisibility.rating}
-                    queueSource={historyQueueSource}
-                    isSelected={isSelected(song.id)}
-                    isSelectionMode={hasSelection}
-                    onSelect={handleSelect}
-                  />
-                )}
-                renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
-                getItemKey={(song) => song.id}
-                estimateItemHeight={56}
-              />
-            </>
-          )
+          </>
         ) : debouncedFilter.trim() ? (
           <EmptyFilterState message="No songs match your filter" />
         ) : (

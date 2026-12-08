@@ -2,7 +2,7 @@ package com.ferrotune.feature.playlists.ui
 
 import androidx.lifecycle.SavedStateHandle
 import com.ferrotune.core.actions.UserMessages
-import com.ferrotune.core.network.ViewSortKey
+import com.ferrotune.core.network.KeyedViewSortKey
 import com.ferrotune.core.network.generated.PlaylistSongsResponse
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.core.testing.FakeApiProvider
@@ -58,8 +58,8 @@ class PlaylistDetailViewModelTest {
     @Test
     fun `stored sort preference is applied on load`() {
         val api = FakePreferencesApi().apply {
-            preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] = JsonPrimitive(
-                """{"field":"dateAdded","direction":"desc"}""",
+            preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] = JsonPrimitive(
+                """{"pl-1":{"field":"dateAdded","direction":"desc"}}""",
             )
         }
 
@@ -70,10 +70,23 @@ class PlaylistDetailViewModelTest {
     }
 
     @Test
+    fun `another playlist's sort doesn't apply`() {
+        val api = FakePreferencesApi().apply {
+            preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] = JsonPrimitive(
+                """{"pl-2":{"field":"dateAdded","direction":"desc"}}""",
+            )
+        }
+
+        val state = viewModel(api).uiState.value
+
+        assertEquals("custom", state.sort)
+    }
+
+    @Test
     fun `unsupported stored sort falls back to custom order`() {
         val api = FakePreferencesApi().apply {
-            preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] = JsonPrimitive(
-                """{"field":"nonsense","direction":"sideways"}""",
+            preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] = JsonPrimitive(
+                """{"pl-1":{"field":"nonsense","direction":"sideways"}}""",
             )
         }
 
@@ -84,7 +97,7 @@ class PlaylistDetailViewModelTest {
     }
 
     @Test
-    fun `sort changes are persisted for the account`() {
+    fun `sort changes are persisted for this playlist`() {
         val api = FakePreferencesApi()
         val viewModel = viewModel(api)
 
@@ -92,14 +105,22 @@ class PlaylistDetailViewModelTest {
         viewModel.toggleSortDir()
 
         assertEquals(
-            listOf(
-                ViewSortKey.PLAYLIST_DETAIL.preferenceKey,
-                ViewSortKey.PLAYLIST_DETAIL.preferenceKey,
-            ),
+            listOf(KeyedViewSortKey.PLAYLIST.preferenceKey, KeyedViewSortKey.PLAYLIST.preferenceKey),
             api.writtenKeys,
         )
-        val stored = api.preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] as JsonPrimitive
-        assertEquals("""{"field":"name","direction":"desc"}""", stored.content)
+        val stored = api.preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] as JsonPrimitive
+        assertEquals("""{"pl-1":{"field":"name","direction":"desc"}}""", stored.content)
+    }
+
+    @Test
+    fun `counts and dates start newest or biggest first`() {
+        val viewModel = viewModel()
+
+        viewModel.selectSort("playCount")
+        assertEquals("desc", viewModel.uiState.value.sortDir)
+
+        viewModel.selectSort("artist")
+        assertEquals("asc", viewModel.uiState.value.sortDir)
     }
 
     private class EditablePlaylistApi(private val canEdit: Boolean) : FakePreferencesApi() {
@@ -125,8 +146,9 @@ class PlaylistDetailViewModelTest {
         assertEquals("custom", state.sort)
         assertEquals("asc", state.sortDir)
         assertEquals("", state.filter)
-        val stored = api.preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] as JsonPrimitive
-        assertEquals("""{"field":"custom","direction":"asc"}""", stored.content)
+        // Back on its own order, the playlist drops its stored sort.
+        val stored = api.preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] as JsonPrimitive
+        assertEquals("{}", stored.content)
 
         viewModel.stopReordering()
         assertFalse(viewModel.uiState.value.reordering)

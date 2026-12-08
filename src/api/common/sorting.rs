@@ -4,6 +4,8 @@
 //! All sorting should be done server-side to ensure queue materialization
 //! uses the same order as the displayed list.
 
+use crate::api::common::sort_fields::{AlbumSortField, SortField};
+
 use crate::db::models::{Album, Song};
 use serde::Deserialize;
 
@@ -304,25 +306,35 @@ pub fn sort_albums(
         return albums;
     }
 
+    // Album lists sorted here have no per-user data, so favorited and last
+    // played keep the list's own order (`HOME_ALBUM_SORT_FIELDS` on the web).
+    let field = AlbumSortField::parse(Some(field));
+    if matches!(
+        field,
+        Some(AlbumSortField::Starred | AlbumSortField::LastPlayed)
+    ) {
+        return albums;
+    }
+
     albums.sort_by(|a, b| {
+        let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
         let cmp = match field {
-            "name" | "title" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            "artist" => a
+            Some(AlbumSortField::Artist) => a
                 .artist_name
                 .to_lowercase()
                 .cmp(&b.artist_name.to_lowercase())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-            "year" => a.year.unwrap_or(0).cmp(&b.year.unwrap_or(0)),
-            "dateAdded" | "created" => a.created_at.cmp(&b.created_at),
-            "songCount" => a.song_count.cmp(&b.song_count),
-            "duration" => a.duration.cmp(&b.duration),
-            "genre" => a
+                .then_with(by_name),
+            Some(AlbumSortField::Year) => a.year.unwrap_or(0).cmp(&b.year.unwrap_or(0)),
+            Some(AlbumSortField::DateAdded) => a.created_at.cmp(&b.created_at),
+            Some(AlbumSortField::SongCount) => a.song_count.cmp(&b.song_count),
+            Some(AlbumSortField::Duration) => a.duration.cmp(&b.duration),
+            Some(AlbumSortField::Genre) => a
                 .genre
                 .as_deref()
                 .unwrap_or("")
                 .to_lowercase()
                 .cmp(&b.genre.as_deref().unwrap_or("").to_lowercase()),
-            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            _ => by_name(),
         };
 
         if descending {

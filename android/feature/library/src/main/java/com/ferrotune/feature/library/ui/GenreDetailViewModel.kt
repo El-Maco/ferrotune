@@ -1,5 +1,9 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.sortHasDirection
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.network.SORT_PREFERENCES_TIMEOUT_MS
 import com.ferrotune.core.network.waitFor
 import androidx.lifecycle.SavedStateHandle
@@ -20,7 +24,7 @@ import com.ferrotune.core.network.ViewSortKey
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.feature.library.data.LIBRARY_PAGE_SIZE
 import com.ferrotune.feature.library.data.LibraryRepository
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -37,11 +41,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal const val DEFAULT_GENRE_SONG_SORT = "name"
+
 data class GenreDetailUiState(
     val albumCount: Long = 0,
     val songCount: Long = 0,
     val filter: String = "",
-    val sort: String = CUSTOM_SORT,
+    val sort: String = DEFAULT_GENRE_SONG_SORT,
     val sortDir: SortDir = SortDir.ASC,
 )
 
@@ -72,7 +78,7 @@ class GenreDetailViewModel @Inject constructor(
             Pager(PagingConfig(pageSize = LIBRARY_PAGE_SIZE)) {
                 repository.songs(
                     genre = genre,
-                    sort = SongSort.entries.firstOrNull { it.apiValue == sort } ?: SongSort.TITLE,
+                    sort = sortFieldOf<SongSortField>(sort) ?: SongSortField.NAME,
                     sortDir = sortDir,
                     filter = filter.ifBlank { null },
                 )
@@ -98,13 +104,13 @@ class GenreDetailViewModel @Inject constructor(
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
             val stored = viewSortPreferences.config(
                 ViewSortKey.GENRE_DETAIL,
-                ViewSortConfig(CUSTOM_SORT, SortDir.ASC.apiValue),
+                ViewSortConfig(DEFAULT_GENRE_SONG_SORT, SortDir.ASC.apiValue),
             )
             state.update {
                 it.copy(
                     sort = stored.field.takeIf { field ->
-                        DETAIL_SONG_SORT_OPTIONS.any { it.key == field }
-                    } ?: CUSTOM_SORT,
+                        SortOptions.songs.any { it.key == field }
+                    } ?: DEFAULT_GENRE_SONG_SORT,
                     sortDir = SortDir.fromApiValue(stored.direction) ?: SortDir.ASC,
                 )
             }
@@ -118,7 +124,7 @@ class GenreDetailViewModel @Inject constructor(
     }
 
     fun selectSort(key: String) {
-        state.update { it.copy(sort = key) }
+        state.update { it.copy(sort = key, sortDir = SortDir.defaultFor(key)) }
         persistSort()
     }
 
@@ -150,7 +156,7 @@ class GenreDetailViewModel @Inject constructor(
                         sourceName = genre,
                         filters = queueTextFilter(current.filter),
                         sort = current.sort
-                            .takeIf { it != CUSTOM_SORT }
+                            .takeIf(::sortHasDirection)
                             ?.let { queueSort(it, current.sortDir.apiValue) }
                             ?: queueSort("name", "asc"),
                         startSongId = startSongId,

@@ -338,6 +338,55 @@ test.describe("Playlists", () => {
     await expect(cards.last()).toContainText("A one");
   });
 
+  test("each playlist remembers its own sort", async ({
+    authenticatedPage: page,
+    server,
+  }) => {
+    const songId = await fetchFirstSongId(page, server);
+    const sortedId = await createRepeatedSongPlaylist({
+      page,
+      server,
+      name: `Own Sort A ${Date.now()}`,
+      songId,
+      entryCount: 2,
+    });
+    const otherId = await createRepeatedSongPlaylist({
+      page,
+      server,
+      name: `Own Sort B ${Date.now()}`,
+      songId,
+      entryCount: 2,
+    });
+    const songsRequest = (id: string, sort: string, sortDir?: string) =>
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname === `/api/playlists/${id}/songs` &&
+          url.searchParams.get("sort") === sort &&
+          (sortDir === undefined || url.searchParams.get("sortDir") === sortDir)
+        );
+      });
+
+    const playlistOrder = songsRequest(sortedId, "custom");
+    await page.goto(`/playlists/details?id=${sortedId}`);
+    await playlistOrder;
+    // Play count starts most played first
+    const byPlayCount = songsRequest(sortedId, "playCount", "desc");
+    await page.getByRole("button", { name: /sort options/i }).click();
+    await page
+      .getByRole("menuitem", { name: "Play Count", exact: true })
+      .click();
+    await byPlayCount;
+
+    const otherOrder = songsRequest(otherId, "custom");
+    await page.goto(`/playlists/details?id=${otherId}`);
+    await otherOrder;
+
+    const sortedAgain = songsRequest(sortedId, "playCount", "desc");
+    await page.goto(`/playlists/details?id=${sortedId}`);
+    await sortedAgain;
+  });
+
   test("dragging a row by its handle reorders the playlist", async ({
     authenticatedPage: page,
     server,

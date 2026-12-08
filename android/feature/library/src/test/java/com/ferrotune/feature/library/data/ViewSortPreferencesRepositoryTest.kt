@@ -1,6 +1,7 @@
 package com.ferrotune.feature.library.data
 
 import com.ferrotune.core.network.ViewSortConfig
+import com.ferrotune.core.network.KeyedViewSortKey
 import com.ferrotune.core.network.ViewSortKey
 import com.ferrotune.core.network.ViewSortPreferencesRepository
 import com.ferrotune.core.testing.FakePreferencesApi
@@ -69,15 +70,34 @@ class ViewSortPreferencesRepositoryTest {
         val api = FakePreferencesApi()
         val repository = ViewSortPreferencesRepository(testServerPreferences(api))
 
-        repository.setSort(ViewSortKey.PLAYLIST_DETAIL, "dateAdded", "desc")
+        repository.setSort(ViewSortKey.PLAYLISTS, "dateAdded", "desc")
 
-        assertEquals(listOf(ViewSortKey.PLAYLIST_DETAIL.preferenceKey), api.writtenKeys)
-        val stored = api.preferenceValues[ViewSortKey.PLAYLIST_DETAIL.preferenceKey] as JsonPrimitive
+        assertEquals(listOf(ViewSortKey.PLAYLISTS.preferenceKey), api.writtenKeys)
+        val stored = api.preferenceValues[ViewSortKey.PLAYLISTS.preferenceKey] as JsonPrimitive
         assertEquals("""{"field":"dateAdded","direction":"desc"}""", stored.content)
         assertEquals(
             ViewSortConfig("dateAdded", "desc"),
-            repository.config(ViewSortKey.PLAYLIST_DETAIL, ViewSortConfig("custom", "asc")),
+            repository.config(ViewSortKey.PLAYLISTS, ViewSortConfig("name", "asc")),
         )
+    }
+
+    @Test
+    fun `keyed sorts keep one entry per item and drop items back on their default`() = runTest {
+        val api = FakePreferencesApi()
+        val repository = ViewSortPreferencesRepository(testServerPreferences(api))
+        val default = ViewSortConfig("custom", "asc")
+
+        repository.setSort(KeyedViewSortKey.PLAYLIST, "a", ViewSortConfig("name", "desc"), default)
+        repository.setSort(KeyedViewSortKey.PLAYLIST, "b", ViewSortConfig("playCount", "desc"), default)
+
+        assertEquals(ViewSortConfig("name", "desc"), repository.config(KeyedViewSortKey.PLAYLIST, "a", default))
+        assertEquals(default, repository.config(KeyedViewSortKey.PLAYLIST, "c", default))
+        assertEquals(default, repository.config(KeyedViewSortKey.SMART_PLAYLIST, "a", default))
+
+        repository.setSort(KeyedViewSortKey.PLAYLIST, "a", default, default)
+
+        val stored = api.preferenceValues[KeyedViewSortKey.PLAYLIST.preferenceKey] as JsonPrimitive
+        assertEquals("""{"b":{"field":"playCount","direction":"desc"}}""", stored.content)
     }
 
     @Test
@@ -97,7 +117,7 @@ class ViewSortPreferencesRepositoryTest {
         assertEquals(historyDefault, repository.config(ViewSortKey.HISTORY, historyDefault))
         assertEquals(
             ViewSortConfig("custom", "asc"),
-            repository.config(ViewSortKey.PLAYLIST_DETAIL, ViewSortConfig("custom", "asc")),
+            repository.config(KeyedViewSortKey.PLAYLIST, "any", ViewSortConfig("custom", "asc")),
         )
 
         repository.setSort(ViewSortKey.HISTORY, "name", "asc")

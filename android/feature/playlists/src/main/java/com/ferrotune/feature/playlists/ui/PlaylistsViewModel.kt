@@ -5,7 +5,19 @@ import androidx.lifecycle.viewModelScope
 import com.ferrotune.core.actions.UserMessages
 import com.ferrotune.core.media.PlaybackStarter
 import com.ferrotune.core.media.QueueStartSpec
+import com.ferrotune.core.network.SORT_ASC
+import com.ferrotune.core.network.SORT_DESC
+import com.ferrotune.core.network.SORT_PREFERENCES_TIMEOUT_MS
 import com.ferrotune.core.network.ViewMode
+import com.ferrotune.core.network.ViewSortConfig
+import com.ferrotune.core.network.ViewSortKey
+import com.ferrotune.core.network.ViewSortPreferencesRepository
+import com.ferrotune.core.network.apiValue
+import com.ferrotune.core.network.defaultSortDirection
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.network.waitFor
+import com.ferrotune.core.network.generated.PlaylistBrowseResponse
+import com.ferrotune.core.network.generated.PlaylistsSortField
 import com.ferrotune.core.network.ViewModeKey
 import com.ferrotune.core.network.ViewModePreferencesRepository
 import com.ferrotune.core.network.generated.PlaylistInFolder
@@ -17,11 +29,17 @@ import com.ferrotune.feature.playlists.data.PlaylistRepository
 import com.ferrotune.feature.playlists.data.PlaylistTree
 import com.ferrotune.feature.playlists.data.buildPlaylistTree
 import com.ferrotune.feature.playlists.data.folderById
-import com.ferrotune.feature.playlists.data.foldersIn
-import com.ferrotune.feature.playlists.data.playlistsIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,14 +49,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Web playlists toolbar sort fields. */
-enum class PlaylistsSort(val label: String) {
-    NAME("Name"),
-    SONG_COUNT("Song count"),
-    DURATION("Duration"),
-    DATE_ADDED("Date created"),
-}
-
 data class PlaylistsUiState(
     val loading: Boolean = true,
     val error: String? = null,
@@ -47,8 +57,10 @@ data class PlaylistsUiState(
     val smartPlaylists: List<SmartPlaylistInfo> = emptyList(),
     val currentFolderId: String? = null,
     val filter: String = "",
-    val sort: PlaylistsSort = PlaylistsSort.NAME,
+    val sort: PlaylistsSortField = PlaylistsSortField.NAME,
     val ascending: Boolean = true,
+    /** The open folder level, filtered and sorted by the server. */
+    val listing: PlaylistBrowseResponse? = null,
 )
 
 /** One tile in the playlists browser grid. */
@@ -71,90 +83,33 @@ sealed interface PlaylistBrowserItem {
 /**
  * The open folder's contents as the web shows them: subfolders first, then
  * playlists and smart playlists together, filtered by name and sorted by the
- * toolbar sort. A filter searches every folder below the open one, so a
- * playlist inside a folder is found from the top level. The whole folder tree
- * is already loaded, so this is local.
+ * toolbar sort on the server (`GET /api/playlists/browse`).
  */
 fun PlaylistsUiState.browserItems(): List<PlaylistBrowserItem> {
-    val query = filter.trim()
-    fun matches(name: String) = name.contains(query, ignoreCase = true)
-
-    // The folders whose contents are listed: the open one, or with a filter
-    // the open one and every folder below it.
-    val folderNodes = tree.foldersIn(currentFolderId)
-    val searched: List<PlaylistFolderNode> = if (query.isEmpty()) {
-        folderNodes
-    } else {
-        buildList {
-            fun addAll(nodes: List<PlaylistFolderNode>) {
-                nodes.forEach { node ->
-                    add(node)
-                    addAll(node.children)
-                }
-            }
-            addAll(folderNodes)
-        }
-    }
-    val listedFolderIds: Set<String?> = if (query.isEmpty()) {
-        setOf(currentFolderId)
-    } else {
-        searched.mapTo(mutableSetOf<String?>()) { it.folder.id } + currentFolderId
-    }
-
-    val folders = searched
-        .filter { query.isEmpty() || matches(it.folder.name) }
-        .map { node ->
+    val listing = listing ?: return emptyList()
+    val folders = listing.folders.mapNotNull { folder ->
+        tree.folderById(folder.id)?.let { node ->
             PlaylistBrowserItem.Folder(
                 node = node,
                 playlistCount = node.playlists.size + smartPlaylists.count { it.folderId == node.folder.id },
             )
         }
-    val playlists: List<PlaylistBrowserItem> =
-        (tree.playlistsIn(currentFolderId) + if (query.isEmpty()) emptyList() else searched.flatMap { it.playlists })
-            .filter { query.isEmpty() || matches(it.name) }
-            .map { PlaylistBrowserItem.Playlist(it) } +
-            smartPlaylists.filter { it.folderId in listedFolderIds && (query.isEmpty() || matches(it.name)) }
-                .map { PlaylistBrowserItem.Smart(it) }
-
-    val comparator: Comparator<PlaylistBrowserItem> = when (sort) {
-        PlaylistsSort.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name() }
-        PlaylistsSort.SONG_COUNT -> compareBy { it.songCount() }
-        PlaylistsSort.DURATION -> compareBy { it.duration() }
-        PlaylistsSort.DATE_ADDED -> compareBy { it.created() }
     }
-    val sorted = playlists.sortedWith(if (ascending) comparator else comparator.reversed())
-    return folders + sorted
+    val items = listing.items.mapNotNull { item ->
+        item.playlist?.let(PlaylistBrowserItem::Playlist)
+            ?: item.smartPlaylist?.let(PlaylistBrowserItem::Smart)
+    }
+    return folders + items
 }
 
-private fun PlaylistBrowserItem.name(): String = when (this) {
-    is PlaylistBrowserItem.Folder -> node.folder.name
-    is PlaylistBrowserItem.Playlist -> playlist.name
-    is PlaylistBrowserItem.Smart -> smartPlaylist.name
-}
-
-private fun PlaylistBrowserItem.songCount(): Long = when (this) {
-    is PlaylistBrowserItem.Folder -> 0
-    is PlaylistBrowserItem.Playlist -> playlist.songCount
-    is PlaylistBrowserItem.Smart -> smartPlaylist.songCount ?: 0
-}
-
-private fun PlaylistBrowserItem.duration(): Long = when (this) {
-    is PlaylistBrowserItem.Playlist -> playlist.duration
-    else -> 0
-}
-
-private fun PlaylistBrowserItem.created(): String = when (this) {
-    is PlaylistBrowserItem.Folder -> node.folder.createdAt
-    is PlaylistBrowserItem.Playlist -> playlist.created
-    is PlaylistBrowserItem.Smart -> smartPlaylist.createdAt
-}
-
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class PlaylistsViewModel @Inject constructor(
     private val repository: PlaylistRepository,
     private val sessionStarter: PlaybackStarter,
     private val messages: UserMessages,
     private val viewModePreferences: ViewModePreferencesRepository,
+    private val viewSortPreferences: ViewSortPreferencesRepository,
 ) : ViewModel() {
 
     private val state = MutableStateFlow(PlaylistsUiState())
@@ -163,9 +118,48 @@ class PlaylistsViewModel @Inject constructor(
     /** Web playlists grid/list toggle, server-synced. */
     val asList: StateFlow<Boolean> = viewModePreferences.modes.mapState { it[ViewModeKey.PLAYLISTS] == ViewMode.LIST }
 
+    private val sortReady = MutableStateFlow(false)
+    private val listingReload = MutableStateFlow(0)
+
     init {
         load()
         viewModelScope.launch { viewModePreferences.ensureLoaded() }
+        viewModelScope.launch {
+            withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
+            val stored = viewSortPreferences.config(ViewSortKey.PLAYLISTS, DEFAULT_SORT)
+            state.update {
+                it.copy(
+                    sort = sortFieldOf<PlaylistsSortField>(stored.field) ?: PlaylistsSortField.NAME,
+                    ascending = stored.direction != SORT_DESC,
+                )
+            }
+            sortReady.value = true
+        }
+        viewModelScope.launch {
+            combine(
+                state.map { ListingKey(it.currentFolderId, it.sort, it.ascending) }.distinctUntilChanged(),
+                state.map { it.filter.trim() }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else 300L },
+                listingReload,
+            ) { key, filter, _ -> key to filter }
+                .waitFor(sortReady)
+                .collectLatest { (key, filter) -> fetchListing(key, filter) }
+        }
+    }
+
+    private suspend fun fetchListing(key: ListingKey, filter: String) {
+        try {
+            val listing = repository.browse(
+                folderId = key.folderId,
+                filter = filter.ifEmpty { null },
+                sort = key.sort,
+                sortDir = if (key.ascending) SORT_ASC else SORT_DESC,
+            )
+            state.update { it.copy(listing = listing) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            state.update { it.copy(error = e.message ?: "Failed to load playlists") }
+        }
     }
 
     fun setListMode(list: Boolean) {
@@ -198,6 +192,7 @@ class PlaylistsViewModel @Inject constructor(
                         },
                     )
                 }
+                listingReload.update { it + 1 }
             } catch (e: Exception) {
                 state.update {
                     it.copy(loading = false, error = e.message ?: "Failed to load playlists")
@@ -218,9 +213,26 @@ class PlaylistsViewModel @Inject constructor(
 
     fun setFilter(value: String) = state.update { it.copy(filter = value) }
 
-    fun selectSort(sort: PlaylistsSort) = state.update { it.copy(sort = sort, ascending = true) }
+    fun selectSort(sort: PlaylistsSortField) {
+        state.update { it.copy(sort = sort, ascending = defaultSortDirection(sort.apiValue) == SORT_ASC) }
+        persistSort()
+    }
 
-    fun toggleSortDirection() = state.update { it.copy(ascending = !it.ascending) }
+    fun toggleSortDirection() {
+        state.update { it.copy(ascending = !it.ascending) }
+        persistSort()
+    }
+
+    private fun persistSort() {
+        val current = state.value
+        viewModelScope.launch {
+            viewSortPreferences.setSort(
+                ViewSortKey.PLAYLISTS,
+                current.sort.apiValue,
+                if (current.ascending) SORT_ASC else SORT_DESC,
+            )
+        }
+    }
 
     fun createFolder(name: String, parentId: String? = null) = mutate("Couldn't create folder") {
         repository.createFolder(name, parentId)
@@ -302,7 +314,10 @@ class PlaylistsViewModel @Inject constructor(
         }
     }
 
+    private data class ListingKey(val folderId: String?, val sort: PlaylistsSortField, val ascending: Boolean)
+
     private companion object {
+        val DEFAULT_SORT = ViewSortConfig(PlaylistsSortField.NAME.apiValue, SORT_ASC)
         const val SOURCE_TYPE_PLAYLIST = "playlist"
         const val SOURCE_TYPE_SMART_PLAYLIST = "smartPlaylist"
     }

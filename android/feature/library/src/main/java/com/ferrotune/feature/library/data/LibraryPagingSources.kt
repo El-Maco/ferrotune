@@ -1,5 +1,7 @@
 package com.ferrotune.feature.library.data
 
+import com.ferrotune.core.network.generated.SongSortField
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.network.FerrotuneApiProvider
 import com.ferrotune.core.network.generated.AlbumResponse
 import com.ferrotune.core.network.generated.ArtistResponse
@@ -116,7 +118,7 @@ class HistoryPagingSource(
     private val apiProvider: FerrotuneApiProvider,
     override val pageSize: Int = LIBRARY_PAGE_SIZE,
     private val filter: String? = null,
-    private val sort: SongSort? = null,
+    private val sort: SongSortField? = null,
     private val sortDir: SortDir? = null,
 ) : OffsetPagingSource<FerrotunePlayHistoryEntry>() {
     override suspend fun loadPage(offset: Int, count: Int): PageResult<FerrotunePlayHistoryEntry> {

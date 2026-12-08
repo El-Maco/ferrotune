@@ -1,5 +1,8 @@
 package com.ferrotune.feature.library.ui
 
+import com.ferrotune.core.actions.SortOptions
+import com.ferrotune.core.network.sortFieldOf
+import com.ferrotune.core.network.apiValue
 import com.ferrotune.core.actions.SongColumnsSheet
 import com.ferrotune.core.actions.SongColumnsMenuRow
 import com.ferrotune.core.actions.rememberSongColumnsState
@@ -81,13 +84,13 @@ import com.ferrotune.core.network.generated.ArtistResponse
 import com.ferrotune.core.network.generated.QueueSourceRequest
 import com.ferrotune.core.network.generated.SongResponse
 import com.ferrotune.core.network.waitFor
-import com.ferrotune.feature.library.data.AlbumSort
-import com.ferrotune.feature.library.data.ArtistSort
+import com.ferrotune.core.network.generated.AlbumSortField
+import com.ferrotune.core.network.generated.ArtistSortField
 import com.ferrotune.feature.library.data.FavoritesCounts
 import com.ferrotune.feature.library.data.LIBRARY_PAGE_SIZE
 import com.ferrotune.feature.library.data.LibraryRepository
 import com.ferrotune.feature.library.data.searchQuery
-import com.ferrotune.feature.library.data.SongSort
+import com.ferrotune.core.network.generated.SongSortField
 import com.ferrotune.feature.library.data.SortDir
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -119,12 +122,13 @@ enum class FavoritesTab {
 data class FavoritesUiState(
     val tab: FavoritesTab = FavoritesTab.SONGS,
     val filter: String = "",
-    val songSort: SongSort = SongSort.TITLE,
-    val songSortDir: SortDir = SortDir.ASC,
-    val albumSort: AlbumSort = AlbumSort.NAME,
-    val albumSortDir: SortDir = SortDir.ASC,
-    val artistSort: ArtistSort = ArtistSort.NAME,
-    val artistSortDir: SortDir = SortDir.ASC,
+    // Like the web Favorites page: most recently favorited first.
+    val songSort: SongSortField = SongSortField.STARRED,
+    val songSortDir: SortDir = SortDir.DESC,
+    val albumSort: AlbumSortField = AlbumSortField.STARRED,
+    val albumSortDir: SortDir = SortDir.DESC,
+    val artistSort: ArtistSortField = ArtistSortField.STARRED,
+    val artistSortDir: SortDir = SortDir.DESC,
     val counts: FavoritesCounts? = null,
 )
 
@@ -198,24 +202,24 @@ class FavoritesViewModel @Inject constructor(
             withTimeoutOrNull(SORT_PREFERENCES_TIMEOUT_MS) { viewSortPreferences.ensureLoaded() }
             val songs = viewSortPreferences.config(
                 ViewSortKey.FAVORITE_SONGS,
-                ViewSortConfig(SongSort.TITLE.apiValue, SortDir.ASC.apiValue),
+                ViewSortConfig(SongSortField.STARRED.apiValue, SortDir.DESC.apiValue),
             )
             val albums = viewSortPreferences.config(
                 ViewSortKey.FAVORITE_ALBUMS,
-                ViewSortConfig(AlbumSort.NAME.apiValue, SortDir.ASC.apiValue),
+                ViewSortConfig(AlbumSortField.STARRED.apiValue, SortDir.DESC.apiValue),
             )
             val artists = viewSortPreferences.config(
                 ViewSortKey.FAVORITE_ARTISTS,
-                ViewSortConfig(ArtistSort.NAME.apiValue, SortDir.ASC.apiValue),
+                ViewSortConfig(ArtistSortField.STARRED.apiValue, SortDir.DESC.apiValue),
             )
             state.update {
                 it.copy(
-                    songSort = SongSort.fromApiValue(songs.field) ?: SongSort.TITLE,
-                    songSortDir = SortDir.fromApiValue(songs.direction) ?: SortDir.ASC,
-                    albumSort = AlbumSort.fromApiValue(albums.field) ?: AlbumSort.NAME,
-                    albumSortDir = SortDir.fromApiValue(albums.direction) ?: SortDir.ASC,
-                    artistSort = ArtistSort.fromApiValue(artists.field) ?: ArtistSort.NAME,
-                    artistSortDir = SortDir.fromApiValue(artists.direction) ?: SortDir.ASC,
+                    songSort = sortFieldOf<SongSortField>(songs.field) ?: SongSortField.STARRED,
+                    songSortDir = SortDir.fromApiValue(songs.direction) ?: SortDir.DESC,
+                    albumSort = sortFieldOf<AlbumSortField>(albums.field) ?: AlbumSortField.STARRED,
+                    albumSortDir = SortDir.fromApiValue(albums.direction) ?: SortDir.DESC,
+                    artistSort = sortFieldOf<ArtistSortField>(artists.field) ?: ArtistSortField.STARRED,
+                    artistSortDir = SortDir.fromApiValue(artists.direction) ?: SortDir.DESC,
                 )
             }
             sortReady.value = true
@@ -240,18 +244,18 @@ class FavoritesViewModel @Inject constructor(
     /** Applies the sort key to whichever favorites tab is active. */
     fun selectSort(key: String) {
         when (state.value.tab) {
-            FavoritesTab.SONGS -> SongSort.fromApiValue(key)?.let { sort ->
-                state.update { s -> s.copy(songSort = sort) }
+            FavoritesTab.SONGS -> sortFieldOf<SongSortField>(key)?.let { sort ->
+                state.update { s -> s.copy(songSort = sort, songSortDir = SortDir.defaultFor(key)) }
                 persistSort(ViewSortKey.FAVORITE_SONGS)
             }
 
-            FavoritesTab.ALBUMS -> AlbumSort.fromApiValue(key)?.let { sort ->
-                state.update { s -> s.copy(albumSort = sort) }
+            FavoritesTab.ALBUMS -> sortFieldOf<AlbumSortField>(key)?.let { sort ->
+                state.update { s -> s.copy(albumSort = sort, albumSortDir = SortDir.defaultFor(key)) }
                 persistSort(ViewSortKey.FAVORITE_ALBUMS)
             }
 
-            FavoritesTab.ARTISTS -> ArtistSort.fromApiValue(key)?.let { sort ->
-                state.update { s -> s.copy(artistSort = sort) }
+            FavoritesTab.ARTISTS -> sortFieldOf<ArtistSortField>(key)?.let { sort ->
+                state.update { s -> s.copy(artistSort = sort, artistSortDir = SortDir.defaultFor(key)) }
                 persistSort(ViewSortKey.FAVORITE_ARTISTS)
             }
         }
@@ -321,9 +325,9 @@ private data class FavoritesSortMenuState(
 )
 
 private fun FavoritesUiState.sortMenuState(): FavoritesSortMenuState = when (tab) {
-    FavoritesTab.SONGS -> FavoritesSortMenuState(FAVORITE_SONG_SORT_OPTIONS, songSort.apiValue, songSortDir.isAscending())
-    FavoritesTab.ALBUMS -> FavoritesSortMenuState(ALBUM_SORT_OPTIONS, albumSort.apiValue, albumSortDir.isAscending())
-    FavoritesTab.ARTISTS -> FavoritesSortMenuState(ARTIST_SORT_OPTIONS, artistSort.apiValue, artistSortDir.isAscending())
+    FavoritesTab.SONGS -> FavoritesSortMenuState(SortOptions.librarySongs, songSort.apiValue, songSortDir.isAscending())
+    FavoritesTab.ALBUMS -> FavoritesSortMenuState(SortOptions.albums, albumSort.apiValue, albumSortDir.isAscending())
+    FavoritesTab.ARTISTS -> FavoritesSortMenuState(SortOptions.artists, artistSort.apiValue, artistSortDir.isAscending())
 }
 
 /**
