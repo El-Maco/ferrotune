@@ -4,7 +4,9 @@ import com.ferrotune.core.media.PlaybackRepository
 import com.ferrotune.core.media.PlaybackSessionStarter
 import com.ferrotune.core.media.PlaybackSettingsApplier
 import com.ferrotune.core.media.PlaybackStarter
+import com.ferrotune.core.media.cast.AndroidCastKeepAlive
 import com.ferrotune.core.media.cast.CastHandoffPlayback
+import com.ferrotune.core.media.cast.CastKeepAlive
 import com.ferrotune.core.media.cast.CastManager
 import com.ferrotune.core.media.cast.CastSessionPort
 import dagger.Binds
@@ -27,6 +29,10 @@ abstract class PlaybackModule {
     @Binds
     @Singleton
     abstract fun bindCastSessionPort(impl: CastManager): CastSessionPort
+
+    @Binds
+    @Singleton
+    abstract fun bindCastKeepAlive(impl: AndroidCastKeepAlive): CastKeepAlive
 
     @Binds
     @Singleton

@@ -39,6 +39,12 @@
             </intent-filter>
         </service>
 
+        <!-- Keeps the app running while it casts (cast/CastKeepAliveService). -->
+        <service
+            android:name=".cast.CastKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Offline download service (Media3 DownloadService). Handles
              background downloads of audio + cover-art for offline playback. -->
         <service

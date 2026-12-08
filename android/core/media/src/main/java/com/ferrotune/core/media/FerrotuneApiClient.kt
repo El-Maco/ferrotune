@@ -400,6 +400,22 @@ class FerrotuneApiClient {
     }
 
     /**
+     * GET /api/queue?offset=N&limit=M: the queue entries at display positions
+     * offset until offset + limit, plus the queue's current index and totals.
+     */
+    fun getQueueRange(offset: Int, limit: Int): GetQueueResponse {
+        val config = getConfig()
+        val params = mutableMapOf(
+            "offset" to offset.coerceAtLeast(0).toString(),
+            "limit" to limit.coerceAtLeast(0).toString(),
+        )
+        config.sessionId?.let { params["sessionId"] = it }
+        val url = buildApiUrl("/api/queue", params)
+        val request = Request.Builder().url(url).get().also { addAuthHeaders(it) }.build()
+        return executeRequest(request) { body -> parseGetQueueResponse(JSONObject(body)) }
+    }
+
+    /**
      * POST /api/queue/position
      */
     fun updatePosition(currentIndex: Int, positionMs: Long, reshuffle: Boolean = false): QueueSuccessResponse {
@@ -985,6 +1001,64 @@ class FerrotuneApiClient {
                     ),
                 )
                 listener.onDisconnected()
+            }
+        })
+    }
+
+    /**
+     * Opens an extra session event stream registered as another client of
+     * this session (the Cast receiver's virtual client). Independent of the
+     * app's own stream ([connectSSE]); the caller reconnects. Returns null
+     * when no session is configured.
+     */
+    fun openSessionEventStream(
+        clientId: String,
+        clientName: String,
+        keepAliveSecs: Long,
+        listener: SessionEventListener,
+    ): EventSource? {
+        val sessionId = getConfig().sessionId ?: return null
+        val url = buildApiUrl(
+            "/api/sessions/$sessionId/events",
+            mapOf(
+                "clientId" to clientId,
+                "clientName" to clientName,
+                "keepAliveSecs" to keepAliveSecs.toString(),
+            ),
+        )
+        val request = Request.Builder().url(url).get().also { addAuthHeaders(it) }.build()
+        val client = sseClient.newBuilder()
+            .readTimeout(keepAliveSecs * 5 / 2, TimeUnit.SECONDS)
+            .build()
+        val closed = AtomicBoolean(false)
+        return EventSources.createFactory(client).newEventSource(request, object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) = listener.onConnected()
+
+            override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                if (data == "keep-alive" || data.isBlank()) return
+                val event = try {
+                    parseSessionEvent(JSONObject(data))
+                } catch (e: Exception) {
+                    Log.w(TAG, "SSE ($clientName): failed to parse event: $data", e)
+                    null
+                }
+                event?.let(listener::onEvent)
+            }
+
+            override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (!closed.compareAndSet(false, true)) return
+                NativeAudioLogger.warn(
+                    TAG,
+                    "sse_extra_failure",
+                    "Extra session stream disconnected",
+                    mapOf("clientName" to clientName, "httpStatus" to response?.code),
+                    t,
+                )
+                listener.onDisconnected()
+            }
+
+            override fun onClosed(eventSource: EventSource) {
+                if (closed.compareAndSet(false, true)) listener.onDisconnected()
             }
         })
     }

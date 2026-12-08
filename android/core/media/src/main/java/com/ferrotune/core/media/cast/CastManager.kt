@@ -17,10 +17,12 @@ import com.google.android.gms.cast.framework.CastState
 import com.google.android.gms.cast.framework.CastStateListener
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
+import com.google.android.gms.common.api.PendingResult
 import com.google.android.gms.common.images.WebImage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -215,50 +217,115 @@ class CastManager @Inject constructor(
     ): Boolean = withContext(Dispatchers.Main) {
         if (items.isEmpty()) return@withContext false
         val client = currentRemoteMediaClient() ?: return@withContext false
-        val castItems = items.map { item ->
-            MediaQueueItem.Builder(buildMediaInfo(item))
-                .setAutoplay(true)
-                .setCustomData(buildCustomData(item))
-                .build()
-        }.toTypedArray()
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
-        suspendCancellableCoroutine { continuation ->
-            client.queueLoad(
-                castItems,
-                safeIndex,
-                castRepeatMode(repeatMode),
-                startTimeMs,
-                null,
-            ).setResultCallback { result ->
-                if (continuation.isActive) {
-                    continuation.resume(result.status.isSuccess) { _, _, _ -> }
-                }
-            }
+        client.queueLoad(
+            items.toQueueItems(),
+            safeIndex,
+            castRepeatMode(repeatMode),
+            startTimeMs,
+            null,
+        ).awaitSuccess("queueLoad")
+    }
+
+    override suspend fun appendItems(items: List<CastMediaItem>): Boolean = withContext(Dispatchers.Main) {
+        if (items.isEmpty()) return@withContext true
+        val client = currentRemoteMediaClient() ?: return@withContext false
+        client.queueInsertItems(items.toQueueItems(), MediaQueueItem.INVALID_ITEM_ID, null)
+            .awaitSuccess("queueInsertItems(append)")
+    }
+
+    override suspend fun replaceAroundCurrent(
+        before: List<CastMediaItem>,
+        current: CastMediaItem,
+        after: List<CastMediaItem>,
+    ): Boolean = withContext(Dispatchers.Main) {
+        val client = currentRemoteMediaClient() ?: return@withContext false
+        val status = client.mediaStatus ?: return@withContext false
+        val currentId = status.currentItemId
+        val currentItem = status.getQueueItemById(currentId) ?: return@withContext false
+        val ids = client.mediaQueue.itemIds.takeIf { it.isNotEmpty() }
+            ?: status.queueItems.map { it.itemId }.toIntArray()
+        if (currentId !in ids) {
+            Log.w(TAG, "replaceAroundCurrent: receiver queue ids unknown (${ids.size} ids)")
+            return@withContext false
+        }
+        // The playing item stays, so playback never restarts; everything
+        // around it is replaced and the item gets its new queue position.
+        val others = ids.filter { it != currentId }.toIntArray()
+        if (others.isNotEmpty() && !client.queueRemoveItems(others, null).awaitSuccess("queueRemoveItems")) {
+            return@withContext false
+        }
+        val relabeled = MediaQueueItem.Builder(currentItem).setCustomData(buildCustomData(current)).build()
+        if (!client.queueUpdateItems(arrayOf(relabeled), null).awaitSuccess("queueUpdateItems")) {
+            return@withContext false
+        }
+        if (before.isNotEmpty() &&
+            !client.queueInsertItems(before.toQueueItems(), currentId, null).awaitSuccess("queueInsertItems(before)")
+        ) {
+            return@withContext false
+        }
+        if (after.isNotEmpty() &&
+            !client.queueInsertItems(after.toQueueItems(), MediaQueueItem.INVALID_ITEM_ID, null)
+                .awaitSuccess("queueInsertItems(after)")
+        ) {
+            return@withContext false
+        }
+        emitMediaStatus()
+        true
+    }
+
+    override suspend fun setRepeatMode(repeatMode: String): Boolean = withContext(Dispatchers.Main) {
+        val client = currentRemoteMediaClient() ?: return@withContext false
+        client.queueSetRepeatMode(castRepeatMode(repeatMode), null).awaitSuccess("queueSetRepeatMode")
+    }
+
+    /** Stops the receiver and ends the Cast session (another device took playback over). */
+    override fun endCasting() {
+        handler.post {
+            currentRemoteMediaClient()?.stop()
+            castContext?.sessionManager?.endCurrentSession(true)
         }
     }
 
-    fun play() {
+    private fun List<CastMediaItem>.toQueueItems(): Array<MediaQueueItem> = map { item ->
+        MediaQueueItem.Builder(buildMediaInfo(item))
+            .setAutoplay(true)
+            .setCustomData(buildCustomData(item))
+            .build()
+    }.toTypedArray()
+
+    private suspend fun PendingResult<RemoteMediaClient.MediaChannelResult>.awaitSuccess(what: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            setResultCallback { result ->
+                if (!result.status.isSuccess) {
+                    Log.w(TAG, "$what failed: ${result.status}")
+                }
+                if (continuation.isActive) continuation.resume(result.status.isSuccess)
+            }
+        }
+
+    override fun play() {
         handler.post {
             currentRemoteMediaClient()?.play()
             emitMediaStatus()
         }
     }
 
-    fun pause() {
+    override fun pause() {
         handler.post {
             currentRemoteMediaClient()?.pause()
             emitMediaStatus()
         }
     }
 
-    fun next() {
+    override fun next() {
         handler.post {
             currentRemoteMediaClient()?.queueNext(null)
             emitMediaStatus()
         }
     }
 
-    fun previous() {
+    override fun previous() {
         handler.post {
             currentRemoteMediaClient()?.queuePrev(null)
             emitMediaStatus()
@@ -272,7 +339,7 @@ class CastManager @Inject constructor(
         }
     }
 
-    fun seek(positionMs: Long) {
+    override fun seek(positionMs: Long) {
         handler.post {
             currentRemoteMediaClient()?.seek(
                 MediaSeekOptions.Builder()

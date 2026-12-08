@@ -111,4 +111,14 @@ class PlaybackDtosTest {
         assertEquals("abc", response.song.first().coverArt)
         assertEquals(-6.5, response.song.first().replayGainTrackGain!!, 0.0001)
     }
+
+    @Test
+    fun `a takeOver never sends a null wakeTarget`() {
+        val json = FerrotuneJson.encodeToString(
+            SessionCommandRequest.serializer(),
+            SessionCommandRequest(action = "takeOver", clientId = "client-1", clientName = "ferrotune-cast"),
+        )
+
+        assertTrue(json, json.contains("\"wakeTarget\":false"))
+    }
 }

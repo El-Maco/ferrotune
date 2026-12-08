@@ -1,6 +1,7 @@
 package com.ferrotune.core.media.cast
 
 import com.ferrotune.core.media.PlaybackState
+import com.ferrotune.core.media.SessionEvent
 import com.ferrotune.core.media.TrackInfo
 import com.ferrotune.core.network.dto.SessionCommandRequest
 import com.ferrotune.core.network.dto.SessionHeartbeatRequest
@@ -13,7 +14,10 @@ import com.ferrotune.core.testing.FakeCastSession
 import com.ferrotune.core.testing.FakeFerrotuneApi
 import com.ferrotune.core.testing.TEST_CLIENT_ID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -27,31 +31,62 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class CastPlaybackHandoffTest {
 
-    private class FakePlayback(initial: PlaybackState) : CastHandoffPlayback {
+    /** The server queue: song `s<i>` at display position i. */
+    private class FakeQueue(var totalCount: Int, var currentIndex: Int, var positionMs: Long = 0, var repeatMode: String = "off") {
+        var songIds: List<String> = List(totalCount) { "s$it" }
+    }
+
+    private class FakePlayback(initial: PlaybackState, val queue: FakeQueue) : CastHandoffPlayback {
         override val state = MutableStateFlow(initial)
+        val events = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 16)
         var paused = false
         var resyncs = 0
-        var items: List<CastMediaItem> = emptyList()
+        var streamClientId: String? = null
 
         override suspend fun pauseLocal() {
             paused = true
         }
 
-        override suspend fun castMediaItems() = items
+        override suspend fun castQueueRange(offset: Int, limit: Int): CastQueueSlice {
+            val end = (offset + limit).coerceAtMost(queue.totalCount)
+            return slice(if (offset >= end) emptyList() else (offset until end).toList())
+        }
+
+        override suspend fun castQueueAroundCurrent(behind: Int, ahead: Int): CastQueueSlice {
+            val start = (queue.currentIndex - behind).coerceAtLeast(0)
+            val end = (queue.currentIndex + ahead + 1).coerceAtMost(queue.totalCount)
+            return slice((start until end).toList())
+        }
+
+        private fun slice(positions: List<Int>) = CastQueueSlice(
+            items = positions.map { item(queue.songIds[it], it) },
+            totalCount = queue.totalCount,
+            currentIndex = queue.currentIndex,
+            positionMs = queue.positionMs,
+            repeatMode = queue.repeatMode,
+            version = 0,
+        )
+
+        override fun sessionEvents(clientId: String, clientName: String, keepAliveSecs: Long): Flow<ReceiverStreamEvent> = flow {
+            streamClientId = clientId
+            emit(ReceiverStreamEvent.Connected)
+            events.collect { emit(ReceiverStreamEvent.Event(it)) }
+        }
 
         override suspend fun resyncFromServer() {
             resyncs++
         }
     }
 
-    private class FakeSessionApi : FakeFerrotuneApi() {
+    private class FakeSessionApi(val queue: FakeQueue) : FakeFerrotuneApi() {
         val commands = mutableListOf<SessionCommandRequest>()
         val heartbeats = mutableListOf<SessionHeartbeatRequest>()
         val positions = mutableListOf<UpdateQueuePositionRequest>()
 
         override suspend fun updateQueuePosition(request: UpdateQueuePositionRequest): QueueSuccessResponse {
             positions += request
-            return QueueSuccessResponse(success = true)
+            queue.currentIndex = request.currentIndex
+            return QueueSuccessResponse(success = true, newIndex = request.currentIndex.toLong())
         }
 
         override suspend fun sessionCommand(sessionId: String, request: SessionCommandRequest): SessionSuccessResponse {
@@ -65,123 +100,261 @@ class CastPlaybackHandoffTest {
         }
     }
 
-    private fun item(songId: String, position: Int) = CastMediaItem(
-        songId = songId,
-        url = "http://server/api/stream?id=$songId",
-        contentType = "audio/ogg",
-        title = "Song $songId",
-        artist = "Artist",
-        album = null,
-        coverArtUrl = null,
-        durationMs = 200_000,
-        position = position,
-    )
+    private class FakeKeepAlive : CastKeepAlive {
+        var running = false
 
-    private fun track(id: String) = TrackInfo(
-        id = id,
-        url = "u",
-        title = "Song $id",
-        artist = "Artist",
-        album = "Album",
-        coverArtUrl = null,
-        durationMs = 200_000,
-    )
+        override fun start(deviceName: String?) {
+            running = true
+        }
 
-    private val phonePlaying = PlaybackState(
-        sessionId = "session-1",
-        queueIndex = 12,
-        positionMs = 30_000,
-        track = track("b"),
-        repeatMode = "off",
-    )
+        override fun stop() {
+            running = false
+        }
+    }
 
-    private class Harness(scope: TestScope, local: PlaybackState) {
+    private class Harness(scope: TestScope, local: PlaybackState, val queue: FakeQueue) {
         val cast = FakeCastSession()
-        val playback = FakePlayback(local)
-        val api = FakeSessionApi()
+        val playback = FakePlayback(local, queue)
+        val api = FakeSessionApi(queue)
+        val route = CastRoute()
+        val keepAlive = FakeKeepAlive()
         val handoff = CastPlaybackHandoff(
             cast,
             playback,
             FakeApiProvider(api),
             FakeAccounts(),
+            route,
+            keepAlive,
             UnconfinedTestDispatcher(scope.testScheduler),
-            heartbeatIntervalMs = 5_000,
+            { scope.testScheduler.currentTime },
+            { _, _, _, _ -> },
         ).also { it.start() }
     }
 
     private val receiver = castClientId(TEST_CLIENT_ID)
 
-    @Test
-    fun `connecting pauses the phone, claims the session for the receiver, and loads the queue at the current entry`() = runTest {
-        val harness = Harness(this, phonePlaying)
-        // "b" appears twice; the queue position picks the right entry.
-        harness.playback.items = listOf(item("a", 10), item("b", 11), item("b", 12), item("c", 13))
+    private val phonePlaying = PlaybackState(
+        sessionId = "session-1",
+        queueIndex = 12,
+        positionMs = 30_000,
+        track = TrackInfo(id = "s12", url = "u", title = "Song", artist = "Artist", album = "Album", coverArtUrl = null, durationMs = 200_000),
+        repeatMode = "off",
+    )
+
+    private suspend fun TestScope.casting(
+        queue: FakeQueue = FakeQueue(totalCount = 100, currentIndex = 12, positionMs = 30_000),
+        local: PlaybackState = phonePlaying,
+        block: suspend TestScope.(Harness) -> Unit,
+    ) {
+        val harness = Harness(this, local, queue)
         try {
             harness.cast.connect()
             advanceTimeBy(2_000)
+            block(harness)
+        } finally {
+            harness.handoff.stop()
+        }
+    }
 
+    @Test
+    fun `connecting claims the session for the receiver and loads a window of the server queue`() = runTest {
+        casting { harness ->
             assertTrue(harness.playback.paused)
             val claim = harness.api.commands.single()
             assertEquals("takeOver", claim.action)
             assertEquals(receiver, claim.clientId)
             assertEquals(CAST_CLIENT_NAME, claim.clientName)
             assertEquals(30_000L, claim.positionMs)
-            assertEquals(12, claim.currentIndex)
-            assertEquals(2, harness.cast.loads.single().second)
-        } finally {
-            harness.handoff.stop()
+
+            val (items, start) = harness.cast.loads.single()
+            assertEquals((2..52).toList(), items.map { it.position })
+            assertEquals(12, items[start].position)
+            assertTrue(harness.route.isCasting.value)
+            assertTrue(harness.keepAlive.running)
+            assertEquals(receiver, harness.playback.streamClientId)
         }
     }
 
     @Test
-    fun `a resumed session that is already playing is adopted, not reloaded`() = runTest {
-        val harness = Harness(this, phonePlaying)
-        harness.playback.items = listOf(item("b", 12))
+    fun `a receiver that is already playing is adopted, not reloaded`() = runTest {
+        val harness = Harness(this, phonePlaying, FakeQueue(totalCount = 100, currentIndex = 12))
         try {
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 90_000, songId = "e", queuePosition = 15)
+            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 90_000, songId = "s15", queuePosition = 15)
             harness.cast.connect()
             runCurrent()
 
-            val claim = harness.api.commands.single()
-            assertEquals(90_000L, claim.positionMs)
-            assertEquals(15, claim.currentIndex)
+            assertEquals(90_000L, harness.api.commands.single().positionMs)
+            assertEquals(15, harness.api.positions.first().currentIndex)
             assertTrue(harness.cast.loads.isEmpty())
+            assertEquals("s15", harness.cast.replacements.single().second.songId)
+            assertEquals((5..55).toList(), harness.cast.receiverQueue.map { it.position })
         } finally {
             harness.handoff.stop()
         }
     }
 
     @Test
-    fun `the receiver's progress is heartbeated while casting`() = runTest {
-        val harness = Harness(this, phonePlaying)
-        try {
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "c", queuePosition = 13, title = "Song c")
-            harness.cast.connect()
-            runCurrent()
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 10_000, songId = "c", queuePosition = 13, title = "Song c")
-            advanceTimeBy(5_001)
+    fun `the receiver queue is extended before it runs out`() = runTest {
+        casting(FakeQueue(totalCount = 100, currentIndex = 0)) { harness ->
+            assertEquals((0..40).toList(), harness.cast.receiverQueue.map { it.position })
 
-            val last = harness.api.heartbeats.last()
-            assertEquals(receiver, last.clientId)
-            assertTrue(last.isPlaying)
-            assertEquals(13, last.currentIndex)
-            assertEquals(10_000L, last.positionMs)
-            assertEquals("c", last.currentSongId)
-            // The queue's current entry moves once per receiver track, as the receiver.
-            val position = harness.api.positions.single()
-            assertEquals(receiver, position.clientId)
-            assertEquals(13, position.currentIndex)
-        } finally {
-            harness.handoff.stop()
+            harness.cast.playItem(30)
+            runCurrent()
+            assertTrue(harness.cast.appends.isEmpty())
+
+            harness.cast.playItem(31)
+            runCurrent()
+            assertEquals((41..65).toList(), harness.cast.appends.single().map { it.position })
+            assertEquals((0..65).toList(), harness.cast.receiverQueue.map { it.position })
+        }
+    }
+
+    @Test
+    fun `repeat all appends the start of the queue after its end`() = runTest {
+        casting(FakeQueue(totalCount = 5, currentIndex = 0, repeatMode = "all")) { harness ->
+            harness.cast.playItem(4)
+            runCurrent()
+
+            assertEquals((0..4).toList(), harness.cast.appends.single().map { it.position })
+        }
+    }
+
+    @Test
+    fun `the receiver is reported when its track, play state or position jumps, not on a timer`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, positionMs = 1_000)
+            runCurrent()
+            assertEquals(1, harness.api.heartbeats.size)
+            assertEquals(12, harness.api.heartbeats.last().currentIndex)
+            assertEquals(12, harness.api.positions.last().currentIndex)
+
+            // Normal progress: nothing to report.
+            advanceTimeBy(10_000)
+            harness.cast.playItem(10, positionMs = 11_000)
+            runCurrent()
+            assertEquals(1, harness.api.heartbeats.size)
+
+            // A seek.
+            harness.cast.playItem(10, positionMs = 120_000)
+            runCurrent()
+            assertEquals(2, harness.api.heartbeats.size)
+
+            // Pause.
+            harness.cast.playItem(10, positionMs = 120_000, isPlaying = false)
+            runCurrent()
+            assertEquals(3, harness.api.heartbeats.size)
+            assertFalse(harness.api.heartbeats.last().isPlaying)
+
+            // Next track.
+            harness.cast.playItem(11)
+            runCurrent()
+            assertEquals(4, harness.api.heartbeats.size)
+            assertEquals(13, harness.api.positions.last().currentIndex)
+            assertTrue(harness.api.heartbeats.all { it.clientId == receiver })
+        }
+    }
+
+    @Test
+    fun `a new queue started elsewhere is loaded on the receiver`() = runTest {
+        casting { harness ->
+            harness.queue.songIds = List(100) { "new$it" }
+            harness.queue.currentIndex = 0
+            harness.queue.positionMs = 0
+            harness.playback.events.emit(SessionEvent.QueueChanged)
+            runCurrent()
+
+            val (items, start) = harness.cast.loads.last()
+            assertEquals("new0", items[start].songId)
+            assertEquals(2, harness.cast.loads.size)
+        }
+    }
+
+    @Test
+    fun `queue edits replace the receiver's queue around the playing track`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10)
+            runCurrent()
+            harness.queue.songIds = harness.queue.songIds.toMutableList().apply { add(13, "added") }.take(100)
+            harness.playback.events.emit(SessionEvent.QueueUpdated(sourceClientId = null))
+            runCurrent()
+
+            val (_, current, after) = harness.cast.replacements.single()
+            assertEquals("s12", current.songId)
+            assertEquals("added", after.first().songId)
+            assertEquals(1, harness.cast.loads.size)
+
+            // The receiver's own position updates echo back; they change nothing.
+            harness.playback.events.emit(SessionEvent.QueueUpdated(sourceClientId = receiver))
+            runCurrent()
+            assertEquals(1, harness.cast.replacements.size)
+        }
+    }
+
+    @Test
+    fun `an edit that removes the playing entry reloads the receiver at the server's current entry`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10)
+            runCurrent()
+            harness.queue.songIds = harness.queue.songIds.toMutableList().apply { removeAt(12) } + "tail"
+            harness.playback.events.emit(SessionEvent.QueueUpdated(sourceClientId = null))
+            runCurrent()
+
+            val (items, start) = harness.cast.loads.last()
+            assertEquals("s13", items[start].songId)
+            assertTrue(harness.cast.replacements.isEmpty())
+        }
+    }
+
+    @Test
+    fun `remote commands drive the receiver`() = runTest {
+        casting { harness ->
+            harness.playback.events.emit(SessionEvent.PlaybackCommand("pause", clientId = null, positionMs = null, currentIndex = null))
+            harness.playback.events.emit(SessionEvent.PlaybackCommand("next", clientId = null, positionMs = null, currentIndex = null))
+            harness.playback.events.emit(SessionEvent.PlaybackCommand("seek", clientId = null, positionMs = 5_000, currentIndex = null))
+            runCurrent()
+
+            assertEquals(listOf("pause", "next", "seek:5000"), harness.cast.commands)
+        }
+    }
+
+    @Test
+    fun `the session is reclaimed when the server cleared it while the receiver plays`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, isPlaying = false)
+            runCurrent()
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = null, ownerClientName = null, resumePlayback = false, positionMs = null))
+            runCurrent()
+            assertEquals(1, harness.api.commands.size)
+
+            advanceTimeBy(60_000)
+            harness.cast.playItem(10, positionMs = 1_000)
+            runCurrent()
+
+            val reclaim = harness.api.commands.last()
+            assertEquals(2, harness.api.commands.size)
+            assertEquals(receiver, reclaim.clientId)
+        }
+    }
+
+    @Test
+    fun `another device taking over ends the Cast session without handing back to the phone`() = runTest {
+        casting { harness ->
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = receiver, ownerClientName = CAST_CLIENT_NAME, resumePlayback = false, positionMs = null))
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = "web-tab", ownerClientName = "ferrotune-web", resumePlayback = true, positionMs = null))
+            runCurrent()
+
+            assertTrue(harness.cast.ended)
+            assertEquals(1, harness.api.commands.size)
+            assertEquals(0, harness.playback.resyncs)
+            assertFalse(harness.route.isCasting.value)
+            assertFalse(harness.keepAlive.running)
         }
     }
 
     @Test
     fun `disconnecting hands the session back to the phone, paused where the receiver stopped`() = runTest {
-        val harness = Harness(this, phonePlaying)
-        try {
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 42_000, songId = "d", queuePosition = 14)
-            harness.cast.connect()
+        casting { harness ->
+            harness.cast.playItem(12, positionMs = 42_000)
             runCurrent()
             harness.cast.disconnect()
             runCurrent()
@@ -192,43 +365,36 @@ class CastPlaybackHandoffTest {
             val finalPosition = harness.api.positions.last()
             assertEquals(receiver, finalPosition.clientId)
             assertEquals(14, finalPosition.currentIndex)
-            assertEquals(42_000L, finalPosition.positionMs)
             val handBack = harness.api.commands.last()
             assertEquals(TEST_CLIENT_ID, handBack.clientId)
             assertEquals(false, handBack.resumePlayback)
+            assertEquals(false, handBack.wakeTarget)
             assertEquals(42_000L, handBack.positionMs)
             assertEquals(14, handBack.currentIndex)
             assertEquals(1, harness.playback.resyncs)
-        } finally {
-            harness.handoff.stop()
+            assertFalse(harness.keepAlive.running)
         }
     }
 
     @Test
     fun `a suspended session keeps casting instead of handing back to the phone`() = runTest {
-        val harness = Harness(this, phonePlaying)
-        try {
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "c", queuePosition = 13)
-            harness.cast.connect()
-            runCurrent()
+        casting { harness ->
             harness.cast.suspend()
             runCurrent()
             harness.cast.connect()
             advanceTimeBy(5_001)
 
             assertEquals(1, harness.api.commands.size)
-            assertEquals(receiver, harness.api.commands.single().clientId)
+            assertEquals(1, harness.cast.loads.size)
             assertEquals(0, harness.playback.resyncs)
-        } finally {
-            harness.handoff.stop()
         }
     }
 
     @Test
     fun `a session resumed before the playback session exists is claimed once it does`() = runTest {
-        val harness = Harness(this, phonePlaying.copy(sessionId = null))
+        val harness = Harness(this, phonePlaying.copy(sessionId = null), FakeQueue(totalCount = 100, currentIndex = 12))
         try {
-            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "c", queuePosition = 13)
+            harness.cast.status.value = CastMediaStatus(isPlaying = true, positionMs = 5_000, songId = "s13", queuePosition = 13)
             harness.cast.connect()
             runCurrent()
             assertTrue(harness.api.commands.isEmpty())
@@ -244,7 +410,7 @@ class CastPlaybackHandoffTest {
 
     @Test
     fun `a session that ends before it was claimed is not handed back`() = runTest {
-        val harness = Harness(this, phonePlaying.copy(sessionId = null))
+        val harness = Harness(this, phonePlaying.copy(sessionId = null), FakeQueue(totalCount = 100, currentIndex = 12))
         try {
             harness.cast.connect()
             runCurrent()
@@ -260,14 +426,27 @@ class CastPlaybackHandoffTest {
 
     @Test
     fun `the app starting while not casting changes nothing`() = runTest {
-        val harness = Harness(this, phonePlaying)
+        val harness = Harness(this, phonePlaying, FakeQueue(totalCount = 100, currentIndex = 12))
         try {
             runCurrent()
             assertTrue(harness.api.commands.isEmpty())
             assertEquals(0, harness.playback.resyncs)
             assertFalse(harness.playback.paused)
+            assertFalse(harness.route.isCasting.value)
         } finally {
             harness.handoff.stop()
         }
     }
 }
+
+private fun item(songId: String, position: Int) = CastMediaItem(
+    songId = songId,
+    url = "http://server/api/stream?id=$songId",
+    contentType = "audio/ogg",
+    title = "Song $songId",
+    artist = "Artist",
+    album = null,
+    coverArtUrl = null,
+    durationMs = 200_000,
+    position = position,
+)

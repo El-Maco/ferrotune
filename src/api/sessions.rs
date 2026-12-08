@@ -118,9 +118,9 @@ pub struct SessionCommandRequest {
     pub resume_playback: Option<bool>,
     /// Set when a `takeOver` hands playback to another device: if that device
     /// is an idle native app, the server wakes it with a push message. Not set
-    /// when a client claims playback for itself.
+    /// when a client claims playback for itself. `null` counts as unset.
     #[serde(default)]
-    pub wake_target: bool,
+    pub wake_target: Option<bool>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -1200,7 +1200,7 @@ pub async fn session_command(
             )
             .await;
 
-        if request.wake_target {
+        if request.wake_target.unwrap_or(false) {
             super::push_devices::wake_for_take_over(
                 state.clone(),
                 user.user_id,

@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
-import com.ferrotune.core.media.cast.CastMediaItem
+import com.ferrotune.core.media.cast.CastQueueSlice
+import com.ferrotune.core.media.cast.ReceiverStreamEvent
 import com.ferrotune.core.network.PlaybackSessionResetter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,12 +16,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -180,7 +184,42 @@ class PlaybackRepository @Inject constructor(
         }
     }
 
-    suspend fun castMediaItems(): List<CastMediaItem> = awaitService().castMediaItems()
+    suspend fun castQueueRange(offset: Int, limit: Int): CastQueueSlice =
+        awaitService().castQueueRange(offset, limit)
+
+    suspend fun castQueueAroundCurrent(behind: Int, ahead: Int): CastQueueSlice =
+        awaitService().castQueueAroundCurrent(behind, ahead)
+
+    /**
+     * Events of this session as seen by another client ([clientId]), starting
+     * with [ReceiverStreamEvent.Connected]. Completes when the stream drops.
+     */
+    fun sessionEvents(clientId: String, clientName: String, keepAliveSecs: Long): Flow<ReceiverStreamEvent> =
+        callbackFlow {
+            val service = awaitService()
+            val source = service.openSessionEventStream(
+                clientId,
+                clientName,
+                keepAliveSecs,
+                object : SessionEventListener {
+                    override fun onConnected() {
+                        trySend(ReceiverStreamEvent.Connected)
+                    }
+
+                    override fun onEvent(event: SessionEvent) {
+                        trySend(ReceiverStreamEvent.Event(event))
+                    }
+
+                    override fun onDisconnected() {
+                        close()
+                    }
+                },
+            ) ?: run {
+                close()
+                return@callbackFlow
+            }
+            awaitClose { source.cancel() }
+        }
 
     suspend fun refreshState(): PlaybackState = awaitService().getState().also { _state.value = it }
 

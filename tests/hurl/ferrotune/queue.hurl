@@ -65,6 +65,28 @@ Content-Type: application/json
 }
 HTTP 400
 
+# Test: takeOver accepts explicit nulls for every optional field (the native
+# Android client encodes unset fields as null, wakeTarget included)
+POST {{base_url}}/api/sessions/{{test_session_id}}/command
+Authorization: Basic {{auth_basic}}
+Content-Type: application/json
+{
+  "action": "takeOver",
+  "positionMs": null,
+  "currentIndex": null,
+  "clientName": "hurl-test",
+  "clientId": "hurl-owner",
+  "resumePlayback": null,
+  "wakeTarget": null
+}
+HTTP 200
+
+GET {{base_url}}/api/sessions
+Authorization: Basic {{auth_basic}}
+HTTP 200
+[Asserts]
+jsonpath "$.ownerClientId" == "hurl-owner"
+
 # ============================================================================
 # START QUEUE - Create queue from album source
 # ============================================================================

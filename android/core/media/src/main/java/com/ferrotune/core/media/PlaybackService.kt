@@ -81,6 +81,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.ferrotune.core.media.cast.CastMediaItem
+import com.ferrotune.core.media.cast.CastQueueSlice
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -1848,6 +1849,16 @@ class PlaybackService : MediaSessionService() {
             emitStateChange()
         } else {
             hideLocalMediaNotificationForCastOwner("owner changed")
+        }
+        // Show the owner's track. Position updates only arrive while the stream
+        // is open, so after a reconnect (screen on) the paused cursor can be
+        // songs behind; this is a no-op when it is already there.
+        if (event.ownerClientId != null) {
+            loadCurrentQueueFromServer(
+                playWhenReady = false,
+                reason = "following ${event.ownerClientName ?: "remote owner"}",
+                startPositionOverrideMs = event.positionMs,
+            )
         }
     }
 
@@ -4720,16 +4731,34 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Snapshot of the current queue prepared for the Cast receiver: stream and
-     * cover-art URLs carry a media-scoped URL token so the receiver can fetch
-     * them without the phone Bearer session.
+     * Server queue entries at display positions offset until offset + limit,
+     * as Cast receiver items. Stream and cover URLs carry a freshly issued
+     * media URL token: the receiver fetches each URL only when that track
+     * starts, so a cached token near its expiry would 401 a few songs in.
      */
-    suspend fun castMediaItems(): List<CastMediaItem> {
-        if (queue.isEmpty()) return emptyList()
-        // A fresh token: the receiver fetches each URL only when that track
-        // starts, so a cached token near its expiry would 401 a few songs in.
-        val urlToken = withContext(Dispatchers.IO) { apiClient.ensureMediaUrlToken(forceRefresh = true) }
-        return queue.mapIndexed { index, track ->
+    suspend fun castQueueRange(offset: Int, limit: Int): CastQueueSlice {
+        val settings = playbackSettings
+        return withContext(Dispatchers.IO) {
+            val urlToken = apiClient.ensureMediaUrlToken(forceRefresh = true)
+            apiClient.getQueueRange(offset, limit).toCastQueueSlice(settings, urlToken)
+        }
+    }
+
+    /** Up to [behind] entries before the server's current one, it, and up to [ahead] after it. */
+    suspend fun castQueueAroundCurrent(behind: Int, ahead: Int): CastQueueSlice {
+        val settings = playbackSettings
+        return withContext(Dispatchers.IO) {
+            val head = apiClient.getQueueRange(0, 0)
+            val start = (head.currentIndex - behind).coerceAtLeast(0)
+            val urlToken = apiClient.ensureMediaUrlToken(forceRefresh = true)
+            apiClient.getQueueRange(start, head.currentIndex - start + 1 + ahead)
+                .toCastQueueSlice(settings, urlToken)
+        }
+    }
+
+    private fun GetQueueResponse.toCastQueueSlice(settings: PlaybackSettings, urlToken: String?) = CastQueueSlice(
+        items = window.songs.map { entry ->
+            val track = apiClient.songToTrackInfo(entry.song, settings)
             CastMediaItem(
                 songId = track.id,
                 url = appendUrlToken(track.url, urlToken),
@@ -4739,10 +4768,19 @@ class PlaybackService : MediaSessionService() {
                 album = track.album,
                 coverArtUrl = track.coverArtUrl?.let { appendUrlToken(it, urlToken) },
                 durationMs = track.durationMs,
-                position = queueOffset + index,
+                position = entry.position,
             )
-        }
-    }
+        },
+        totalCount = totalCount,
+        currentIndex = currentIndex,
+        positionMs = positionMs,
+        repeatMode = repeatMode,
+        version = version,
+    )
+
+    /** A session event stream for another client of this session (the Cast receiver). */
+    fun openSessionEventStream(clientId: String, clientName: String, keepAliveSecs: Long, listener: SessionEventListener) =
+        apiClient.openSessionEventStream(clientId, clientName, keepAliveSecs, listener)
 
     private fun setCurrentTrack(track: TrackInfo?) {
         if (currentTrack?.id != track?.id) {

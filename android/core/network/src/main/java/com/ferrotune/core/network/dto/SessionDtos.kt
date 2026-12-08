@@ -13,8 +13,12 @@ data class SessionCommandRequest(
     val clientName: String? = null,
     val clientId: String? = null,
     val resumePlayback: Boolean? = null,
-    /** Hands playback to another device: an idle phone is woken with a push. */
-    val wakeTarget: Boolean? = null,
+    /**
+     * Hands playback to another device: an idle phone is woken with a push.
+     * Not nullable: [com.ferrotune.core.network.FerrotuneJson] encodes unset
+     * fields as `null`, and older servers rejected a `null` here.
+     */
+    val wakeTarget: Boolean = false,
 )
 
 /**

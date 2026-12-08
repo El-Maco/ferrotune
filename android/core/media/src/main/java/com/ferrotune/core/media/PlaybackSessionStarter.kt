@@ -2,11 +2,14 @@ package com.ferrotune.core.media
 
 import com.ferrotune.core.datastore.AccountStore
 import com.ferrotune.core.media.cast.CastHandoffPlayback
-import com.ferrotune.core.media.cast.CastMediaItem
+import com.ferrotune.core.media.cast.CastQueueSlice
+import com.ferrotune.core.media.cast.CastRoute
+import com.ferrotune.core.media.cast.ReceiverStreamEvent
 import com.ferrotune.core.network.FerrotuneApiProvider
 import com.ferrotune.core.network.apiCall
 import com.ferrotune.core.network.dto.ConnectSessionRequest
 import com.ferrotune.core.network.dto.QueueParams
+import com.ferrotune.core.network.dto.SessionCommandRequest
 import com.ferrotune.core.network.generated.AddToQueueRequest
 import com.ferrotune.core.network.generated.QueueSourceRequest
 import com.ferrotune.core.network.generated.StartQueueRequest
@@ -14,6 +17,7 @@ import com.ferrotune.core.network.generated.StartQueueResponse
 import com.ferrotune.core.network.toQueryMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +53,7 @@ class PlaybackSessionStarter @Inject constructor(
     private val repository: PlaybackRepository,
     private val offlineQueueSource: OfflineQueueSource,
     private val playbackSettingsRepository: PlaybackSettingsRepository,
+    private val castRoute: CastRoute,
 ) : PlaybackStarter, CastHandoffPlayback {
     /** Serializes explicit queue starts with launch-time session restores. */
     private val sessionMutex = Mutex()
@@ -59,8 +64,9 @@ class PlaybackSessionStarter @Inject constructor(
     override suspend fun startQueue(spec: QueueStartSpec) {
         explicitStarts++
         // Before the network round trips: the user may lock the phone while
-        // the queue loads, and Android only grants the foreground now.
-        runCatching { repository.holdForegroundForPendingPlayback() }
+        // the queue loads, and Android only grants the foreground now. Not
+        // while casting: the receiver plays the new queue, not the phone.
+        if (!castRoute.isCasting.value) runCatching { repository.holdForegroundForPendingPlayback() }
         val queued = if (appliesSearchTermsToQueue()) spec else spec.withoutSearchTerm()
         sessionMutex.withLock { startQueueLocked(queued) }
     }
@@ -166,6 +172,9 @@ class PlaybackSessionStarter @Inject constructor(
             sourceType = spec.sourceType,
             sourceId = spec.sourceId,
             sourceName = spec.sourceName,
+            // While casting, the receiver owns the session and loads the new
+            // queue (QueueChanged on its stream); the phone only shows it.
+            playWhenReady = !castRoute.isCasting.value,
         )
     }
 
@@ -260,7 +269,20 @@ class PlaybackSessionStarter @Inject constructor(
         )
     }
 
-    override suspend fun playAtIndex(index: Int) = repository.playAtIndex(index)
+    override suspend fun playAtIndex(index: Int) {
+        val sessionId = repository.state.value.sessionId
+        if (castRoute.isCasting.value && sessionId != null) {
+            // The receiver owns the session: ask it (its handoff loads that entry).
+            apiCall {
+                apiProvider.requireApi().sessionCommand(
+                    sessionId,
+                    SessionCommandRequest(action = "playAtIndex", currentIndex = index),
+                )
+            }
+            return
+        }
+        repository.playAtIndex(index)
+    }
 
     override suspend fun startOfflineQueue(
         response: GetQueueResponse,
@@ -298,7 +320,14 @@ class PlaybackSessionStarter @Inject constructor(
 
     override suspend fun pauseLocal() = repository.pause()
 
-    override suspend fun castMediaItems(): List<CastMediaItem> = repository.castMediaItems()
+    override suspend fun castQueueRange(offset: Int, limit: Int): CastQueueSlice =
+        repository.castQueueRange(offset, limit)
+
+    override suspend fun castQueueAroundCurrent(behind: Int, ahead: Int): CastQueueSlice =
+        repository.castQueueAroundCurrent(behind, ahead)
+
+    override fun sessionEvents(clientId: String, clientName: String, keepAliveSecs: Long): Flow<ReceiverStreamEvent> =
+        repository.sessionEvents(clientId, clientName, keepAliveSecs)
 
     override suspend fun resyncFromServer() {
         sessionMutex.withLock {
