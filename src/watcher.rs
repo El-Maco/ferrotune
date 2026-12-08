@@ -12,7 +12,7 @@
 use crate::api::ScanState;
 use crate::db::{models::MusicFolder, Database};
 use notify::RecursiveMode;
-use notify_debouncer_mini::{new_debouncer, DebouncedEventKind};
+use notify_debouncer_mini::{new_debouncer, DebouncedEventBatch, DebouncedEventKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,6 +35,9 @@ pub enum WatcherMessage {
         folder_id: i64,
         file_paths: Vec<PathBuf>,
     },
+    /// The watcher may have missed events in a music folder, so the whole
+    /// folder needs an incremental rescan
+    FolderRescan { folder_id: i64 },
     /// Watcher error
     Error(String),
 }
@@ -213,6 +216,41 @@ impl LibraryWatcher {
                         drop(permit);
                     });
                 }
+                WatcherMessage::FolderRescan { folder_id } => {
+                    info!(
+                        "Rescanning folder {} after missed watcher events",
+                        folder_id
+                    );
+
+                    let pool = self.pool.clone();
+                    let scan_semaphore = Arc::clone(&self.scan_semaphore);
+
+                    scans.spawn(async move {
+                        let permit = match scan_semaphore.acquire_owned().await {
+                            Ok(permit) => permit,
+                            Err(e) => {
+                                error!("Failed to acquire scan semaphore: {}", e);
+                                return;
+                            }
+                        };
+
+                        if let Err(e) = crate::scanner::scan_library(
+                            &pool,
+                            false,
+                            Some(folder_id),
+                            false,
+                            false,
+                        )
+                        .await
+                        {
+                            error!("Rescan of folder {} failed: {}", folder_id, e);
+                        } else {
+                            info!("Rescan of folder {} completed", folder_id);
+                        }
+
+                        drop(permit);
+                    });
+                }
                 WatcherMessage::Error(e) => {
                     error!("Watcher error: {}", e);
                 }
@@ -280,7 +318,15 @@ fn run_watcher(
     // Process debounced events
     while !shutdown.load(Ordering::Acquire) {
         match debounced_rx.recv_timeout(SHUTDOWN_POLL_INTERVAL) {
-            Ok(Ok(events)) => {
+            Ok(Ok(DebouncedEventBatch::Rescan)) => {
+                warn!("Watcher may have missed events; rescanning all watched folders");
+                for (folder_id, _) in &path_to_folder {
+                    let _ = tx.blocking_send(WatcherMessage::FolderRescan {
+                        folder_id: *folder_id,
+                    });
+                }
+            }
+            Ok(Ok(DebouncedEventBatch::Events(events))) => {
                 // Collect unique affected folders with their file paths
                 let mut folder_files: std::collections::HashMap<i64, Vec<PathBuf>> =
                     std::collections::HashMap::new();
@@ -317,6 +363,7 @@ fn run_watcher(
                     });
                 }
             }
+            Ok(Ok(_)) => {}
             Ok(Err(error)) => {
                 warn!("Watcher error: {:?}", error);
                 let _ = tx.blocking_send(WatcherMessage::Error(format!("{:?}", error)));

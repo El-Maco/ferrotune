@@ -32,7 +32,9 @@ val firebaseConfig: Map<String, String> = run {
 
 android {
     namespace = "com.ferrotune.music"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "org.fruitiex.ferrotune"

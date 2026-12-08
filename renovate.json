@@ -1,4 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>FruitieX/renovate-config"]
+  "extends": ["github>FruitieX/renovate-config"],
+  "rebaseWhen": "conflicted"
 }

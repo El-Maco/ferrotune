@@ -5,7 +5,9 @@ plugins {
 
 android {
     namespace = "com.ferrotune.core.designsystem"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         minSdk = 24

@@ -26,11 +26,11 @@ tokio-util = { version = "=0.7.20", features = ["io"] }
 tokio-stream = "=0.1.19"
 tower = "=0.5.3"
 tower-http = { version = "=0.7.1", features = ["fs", "cors", "trace", "decompression-gzip"] }
-hyper = { version = "=1.12.0", features = ["full"] }
+hyper = { version = "=1.13.1", features = ["full"] }
 hyper-util = { version = "=0.1.21", features = ["tokio", "server", "server-auto"] }
 
 # Database
-sqlx = { version = "=0.9.0", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "postgres", "migrate", "chrono"] }
+sqlx = { version = "=0.9.1", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "postgres", "migrate", "chrono"] }
 sea-orm = { version = "=2.0.4", default-features = false, features = [
     "runtime-tokio",
     "sqlx-sqlite",
@@ -42,14 +42,13 @@ sea-orm = { version = "=2.0.4", default-features = false, features = [
 
 # Serialization
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
-quick-xml = { version = "=0.42.0", features = ["serialize"] }
+serde_json = "=1.0.157"
 
 # TypeScript type generation
 ts-rs = { version = "=12.0.1", features = ["chrono-impl", "serde-compat"] }
 
 # Audio metadata
-lofty = "=0.25.5"
+lofty = "=0.26.0"
 
 # Audio decoding (for waveform generation and transcoding)
 symphonia = { version = "=0.6.1", features = ["mp3", "flac", "ogg", "aac", "alac", "pcm", "adpcm", "isomp4", "mkv"] }
@@ -60,13 +59,13 @@ audiopus = "=0.3.0-rc.0"
 ogg = "=0.9.2"
 
 # Audio resampling (for transcoding to 48kHz for Opus)
-rubato = "=5.0.1"
+rubato = "=5.1.0"
 
 # Audio loudness measurement (EBU R128 for ReplayGain)
 ebur128 = "=0.1.11"
 
 # Audio analysis for song similarity (bliss)
-bliss-audio = { version = "=0.13.0", default-features = false, features = ["symphonia-all", "serde"], optional = true }
+bliss-audio = { version = "=0.14.0", default-features = false, features = ["symphonia-all", "serde"], optional = true }
 
 # Safe sample format conversion
 bytemuck = { version = "=1.25.2", features = ["derive"] }
@@ -74,7 +73,6 @@ bytemuck = { version = "=1.25.2", features = ["derive"] }
 # Async streams
 futures = "=0.3.34"
 async-stream = "=0.3.6"
-ignore = "=0.4.34"
 dns-lookup = "=4.0.2"
 
 # Image processing
@@ -86,19 +84,19 @@ dirs = "=7.0.0"
 # Security
 argon2 = "=0.6.0"
 md5 = "=0.8.1"
-rand = "=0.10.3"
+rand = "=0.10.4"
 hex = "=0.4.3"
 base64 = "=0.23.1"
 
 # Hashing
-blake3 = "=1.8.7"
+blake3 = "=1.8.9"
 
 # Error handling
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 thiserror = "=2.0.21"
 
 # CLI
-clap = { version = "=4.6.7", features = ["derive", "env"] }
+clap = { version = "=4.6.10", features = ["derive", "env"] }
 
 # Logging
 tracing = "=0.1.44"
@@ -111,7 +109,7 @@ chrono = { version = "=0.4.45", features = ["serde"] }
 serde_urlencoded = "=0.7.1"
 
 # UUID
-uuid = { version = "=1.29.2", features = ["v4", "serde"] }
+uuid = { version = "=1.29.3", features = ["v4", "serde"] }
 urlencoding = "=2.1.3"
 
 # Parallel processing
@@ -121,10 +119,10 @@ rayon = "=1.12.0"
 strsim = "=0.11.1"
 
 # Static file embedding (optional, enabled with embedded-ui feature)
-rust-embed = { version = "=8.13.0", features = ["mime-guess", "include-exclude"], optional = true }
+rust-embed = { version = "=8.14.0", features = ["mime-guess", "include-exclude"], optional = true }
 mime_guess = { version = "=2.0.5", optional = true }
 async-walkdir = "=2.2.0"
-futures-lite = "=2.6.1"
+futures-lite = "=2.7.0"
 
 # HTTP client (for Last.fm API)
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "form", "query", "rustls"] }
@@ -133,13 +131,13 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 ring = "=0.17.14"
 
 # File system watching
-notify = "=8.2.2"
-notify-debouncer-mini = "=0.7.0"
+notify = "=9.0.0"
+notify-debouncer-mini = "=0.8.0"
 
 # Testing
 [dev-dependencies]
 datatest-stable = "=0.3.3"
-sqlx = { version = "=0.9.0", features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "=0.9.1", features = ["runtime-tokio", "sqlite"] }
 flate2 = "=1.1.11"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "blocking", "multipart", "rustls"] }
 testcontainers-modules = { version = "=0.15.0", features = ["blocking", "postgres"] }

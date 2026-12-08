@@ -7,7 +7,9 @@ plugins {
 
 android {
     namespace = "com.ferrotune.feature.home"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         minSdk = 24

@@ -38,7 +38,7 @@ pub fn analyze_track(path: &Path) -> Result<BlissResult> {
     })?;
 
     let features = song.analysis.as_vec();
-    let version = match song.features_version {
+    let version = match song.features_version() {
         FeaturesVersion::Version1 => 1,
         FeaturesVersion::Version2 => 2,
     };

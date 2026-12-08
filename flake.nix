@@ -24,7 +24,7 @@
         platform-tools
         platforms-android-35
         platforms-android-36
-        platforms-android-37-0
+        platforms-android-37-2
         ndk-27-2-12479018
         emulator
         system-images-android-36-google-apis-x86-64

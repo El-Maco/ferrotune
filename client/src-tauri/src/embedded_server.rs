@@ -187,7 +187,7 @@ pub fn initialize_server(app_handle: tauri::AppHandle) -> Result<(), Box<dyn std
         })?;
 
     wait_for_readiness(ready_rx).map_err(|message| {
-        Box::new(std::io::Error::new(std::io::ErrorKind::Other, message))
+        Box::new(std::io::Error::other(message))
             as Box<dyn std::error::Error>
     })
 }
