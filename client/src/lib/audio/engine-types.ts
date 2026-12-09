@@ -37,6 +37,8 @@ export interface EngineStateSnapshot {
   serverConnection: ServerConnection | null;
   currentSessionId: string | null;
   clientId: string;
+  /** The session's audio owner, as this tab last heard it. */
+  ownerClientId: string | null;
 }
 
 /** Setter functions, kept in sync via ref for use in callbacks. */

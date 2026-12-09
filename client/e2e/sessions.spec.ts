@@ -1136,6 +1136,58 @@ test.describe.serial("Multi-Session Playback", () => {
     }
   });
 
+  test("a tab never plays or advances while another client owns the session", async ({
+    authenticatedPage: page,
+  }) => {
+    // A background tab restored after a reload must stay silent while a
+    // Chromecast plays, and its track ending must not take the session.
+    const castClient = {
+      clientId: "ferrotune-cast:silent-tab",
+      clientName: "ferrotune-cast",
+    };
+    const takeOvers: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/command")) {
+        const body = request.postDataJSON() as { action?: string };
+        if (body?.action === "takeOver") takeOvers.push(body);
+      }
+    });
+
+    try {
+      await playFirstSongAndPause(page);
+      await connectSyntheticSessionClient(page, castClient);
+      await sendTakeoverCommandForClient(page, castClient);
+      await expect(
+        page
+          .getByTestId("player-bar")
+          .getByRole("button", { name: /playing on chromecast/i }),
+      ).toBeVisible({ timeout: 10000 });
+      takeOvers.length = 0;
+
+      await page.evaluate(() => {
+        for (const audio of Array.from(document.querySelectorAll("audio"))) {
+          if (audio.src) audio.play().catch(() => {});
+        }
+      });
+      await expect.poll(() => allAudioElementsPaused(page)).toBe(true);
+
+      await page.evaluate(() => {
+        for (const audio of Array.from(document.querySelectorAll("audio"))) {
+          audio.dispatchEvent(new Event("ended"));
+        }
+      });
+      const clients = await getConnectedClients(page);
+      expect(
+        clients.find((client) => client.clientId === castClient.clientId)
+          ?.isOwner,
+      ).toBe(true);
+      expect(takeOvers).toEqual([]);
+      expect(await allAudioElementsPaused(page)).toBe(true);
+    } finally {
+      await closeSyntheticSessionClients(page);
+    }
+  });
+
   test("player bar session indicator opens connected clients", async ({
     authenticatedPage: page,
   }) => {

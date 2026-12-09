@@ -50,6 +50,25 @@ import {
   setCurrentLoadedTrackId,
 } from "@/lib/audio/engine-state";
 import type { EngineStateSnapshot, EngineSetters } from "./engine-types";
+import { selfTakeoverPending } from "@/lib/store/session";
+
+/**
+ * Whether another client (a phone, a Chromecast, another tab) owns the
+ * session's audio, so this tab must stay silent. A tab claiming playback
+ * marks `selfTakeoverPending` before it plays, while its owner state may not
+ * have caught up yet.
+ */
+export function anotherClientOwnsAudio(
+  state: Pick<EngineStateSnapshot, "ownerClientId" | "clientId">,
+  claimingPlayback: boolean,
+): boolean {
+  return (
+    !claimingPlayback &&
+    state.ownerClientId !== null &&
+    state.clientId !== "" &&
+    state.ownerClientId !== state.clientId
+  );
+}
 
 export interface WebAudioHandlerDeps {
   stateRef: React.RefObject<EngineStateSnapshot>;
@@ -80,6 +99,16 @@ export function createWebAudioHandlers({
 
   const handlePlay = (e: Event) => {
     if (!isFromActive(e)) return;
+    if (anotherClientOwnsAudio(stateRef.current, selfTakeoverPending.value)) {
+      // A background tab restoring or auto-advancing must never play over
+      // the session's owner (e.g. while casting).
+      console.debug(
+        "[Audio] Not playing: another client owns the session",
+        stateRef.current.ownerClientId,
+      );
+      (e.target as HTMLAudioElement).pause();
+      return;
+    }
     console.debug("[Audio] play event fired on active element", activeIndex);
     settersRef.current.setPlaybackState("playing");
 
@@ -123,6 +152,13 @@ export function createWebAudioHandlers({
     stopClippingDetection();
     // Log listening time before moving to next track
     logListeningTimeAndReset();
+
+    if (anotherClientOwnsAudio(stateRef.current, selfTakeoverPending.value)) {
+      // Advancing would take the session over from its owner.
+      console.debug("[Audio] Not advancing: another client owns the session");
+      settersRef.current.setPlaybackState("paused");
+      return;
+    }
 
     // Handle repeat-one mode: just restart the track
     const state = stateRef.current;

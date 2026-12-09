@@ -147,6 +147,7 @@ export function useAudioEngineInit() {
   const serverConnection = useAtomValue(serverConnectionAtom);
   const currentSessionId = useAtomValue(effectiveSessionIdAtom);
   const clientId = useAtomValue(clientIdAtom);
+  const ownerClientId = useAtomValue(ownerClientIdAtom);
 
   // --- Shared refs (single source of truth for callbacks & sub-hooks) ---
 
@@ -214,6 +215,7 @@ export function useAudioEngineInit() {
     serverConnection,
     currentSessionId,
     clientId,
+    ownerClientId,
   });
 
   useEffect(() => {
@@ -235,6 +237,7 @@ export function useAudioEngineInit() {
       serverConnection,
       currentSessionId,
       clientId,
+      ownerClientId,
     };
   });
 
