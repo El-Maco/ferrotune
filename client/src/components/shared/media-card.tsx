@@ -86,7 +86,7 @@ export function MediaCard({
   isSelected,
   isSelectionMode,
   onSelect,
-  dropdownMenu: _dropdownMenu,
+  dropdownMenu,
   contextMenu,
   withGlow = false,
   className,
@@ -108,6 +108,21 @@ export function MediaCard({
         className,
       )}
     >
+      {/* Card menu (top-right). The album/artist cards pass their dropdown
+          here; without this the ⋯ menu — including the Lidarr section — was
+          unreachable on grid cards. */}
+      {dropdownMenu && (
+        <div
+          className={cn(
+            "absolute top-1 right-1 z-20",
+            hasFinePointer &&
+              "opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity",
+          )}
+        >
+          {dropdownMenu}
+        </div>
+      )}
+
       {/* Cover art container - relative positioning for buttons outside overflow-hidden */}
       <div className="relative mb-2 md:mb-4">
         {/* Selection checkbox (top-left corner of cover art) - outside overflow-hidden */}
