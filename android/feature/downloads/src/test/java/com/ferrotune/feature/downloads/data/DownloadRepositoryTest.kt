@@ -64,14 +64,22 @@ internal class FakeDownloadApi : FakeFerrotuneApi() {
         song = testSongResponse(id),
     )
 
+    /** Songs in every album; pages honor `offset`/`count` like the server. */
+    var albumTrackCount = 2
+
     override suspend fun albumSongs(
         id: String,
         params: Map<String, String>,
-    ): CollectionSongsResponse = CollectionSongsResponse(
-        songs = listOf(testSongResponse("$id-1"), testSongResponse("$id-2")),
-        total = 2,
-        offset = 0,
-    )
+    ): CollectionSongsResponse {
+        val offset = params["offset"]?.toInt() ?: 0
+        val count = params["count"]?.toInt() ?: albumTrackCount
+        val end = minOf(albumTrackCount, offset + count)
+        return CollectionSongsResponse(
+            songs = (offset until end).map { testSongResponse("$id-${it + 1}") },
+            total = albumTrackCount.toLong(),
+            offset = offset.toLong(),
+        )
+    }
 
     override suspend fun playlistSongs(
         id: String,
@@ -224,6 +232,16 @@ class DownloadRepositoryTest {
                 repository.downloadedContainerIds.first { containerId in it }
             }
         }
+    }
+
+    @Test
+    fun `container downloads page through every song`() = runTest {
+        val engine = FakeDownloadEngine()
+        val api = FakeDownloadApi().apply { albumTrackCount = 2_500 }
+        val repository = repository(engine, api = api)
+
+        assertEquals(2_500, repository.downloadAlbum("big", "Big", null))
+        assertEquals("big-2500", engine.enqueued.last().first)
     }
 
     @Test

@@ -416,6 +416,52 @@ test.describe("Sorting and Filtering", () => {
     ).toHaveCount(0);
   });
 
+  test("history pages through the whole list", async ({
+    authenticatedPage: page,
+    server,
+  }) => {
+    const headers = {
+      Authorization: `Basic ${Buffer.from(`${server.username}:${server.password}`).toString("base64")}`,
+    };
+    const songs = await page.request.get(`${server.url}/api/songs/match-list`, {
+      headers,
+    });
+    const songId = ((await songs.json()) as { songs: Array<{ id: string }> })
+      .songs[0]?.id;
+    expect(songId).toBeTruthy();
+    const scrobble = await page.request.post(`${server.url}/api/scrobbles`, {
+      headers,
+      data: { id: songId, time: Date.now() - 60_000, submission: true },
+    });
+    expect(scrobble.ok()).toBeTruthy();
+
+    // The fixture library is small: report a longer history than one page
+    const requestedOffsets: string[] = [];
+    await page.route("**/api/history?*", async (route) => {
+      const url = new URL(route.request().url());
+      requestedOffsets.push(url.searchParams.get("offset") ?? "");
+      const response = await route.fetch();
+      const body = (await response.json()) as { total: number | null };
+      await route.fulfill({ response, json: { ...body, total: 150 } });
+    });
+
+    await page.goto("/history");
+    await expect(page.getByText("150 songs")).toBeVisible();
+    expect(requestedOffsets).toContain("0");
+
+    const nextPage = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/history" &&
+        url.searchParams.get("offset") === "100"
+      );
+    });
+    await page.locator("#main-scroll-container").evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await nextPage;
+  });
+
   test("album and artist detail views can sort by last played", async ({
     authenticatedPage: page,
   }) => {

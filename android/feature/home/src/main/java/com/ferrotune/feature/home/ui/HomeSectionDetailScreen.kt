@@ -30,6 +30,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -98,7 +102,7 @@ fun HomeSectionDetailScreen(
     val actions = LocalMediaActions.current
     val columns = (LocalWindowInfo.current.containerDpSize.width / 128.dp).toInt().coerceAtLeast(3)
     val style = sectionStyle(section?.kind ?: HomeSectionKind.CONTINUE_LISTENING)
-    val itemCount = state.songs.size + state.albums.size + state.entries.size
+    val itemCount = state.itemCount
     val sortSpec = section?.let(::homeSectionSort)
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -121,6 +125,16 @@ fun HomeSectionDetailScreen(
     }
     val listState = rememberLazyListState()
     val actionBarPinned by rememberActionBarPinned(listState)
+    // Pages in the next items as the list nears its end (web infinite scroll).
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            (layout.visibleItemsInfo.lastOrNull()?.index ?: 0) >= layout.totalItemsCount - LOAD_MORE_THRESHOLD
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { viewModel.loadMore() }
+    }
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             item(key = "hero") {
@@ -147,7 +161,8 @@ fun HomeSectionDetailScreen(
 
                 state.songs.isNotEmpty() -> {
                     item(key = "columns") { SongColumnsHeader(songColumns) }
-                    itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
+                    // Index keys: pages of a playlist or a reshuffled list can repeat a song.
+                    itemsIndexed(state.songs, key = { index, _ -> "song-$index" }) { index, song ->
                         SongListRow(
                             song = song,
                             nowPlaying = nowPlaying,
@@ -196,6 +211,7 @@ fun HomeSectionDetailScreen(
                     )
                 }
             }
+            if (state.loadingMore) item(key = "loading-more") { MediaRowSkeletonList(count = 3) }
         }
         PinnedActionBar(visible = actionBarPinned) { actionBar() }
     }
@@ -229,10 +245,15 @@ fun HomeSectionDetailScreen(
     CollectionMenuSheet(state = collectionMenu)
 }
 
-private fun sectionSummary(state: HomeSectionDetailUiState): String = when {
-    state.songs.isNotEmpty() -> formatCount(state.songs.size, "song")
-    state.albums.isNotEmpty() -> formatCount(state.albums.size, "album")
-    else -> formatCount(state.entries.size, "item")
+private const val LOAD_MORE_THRESHOLD = 10
+
+private fun sectionSummary(state: HomeSectionDetailUiState): String {
+    val count = state.total?.toInt() ?: state.itemCount
+    return when {
+        state.songs.isNotEmpty() -> formatCount(count, "song")
+        state.albums.isNotEmpty() -> formatCount(count, "album")
+        else -> formatCount(count, "item")
+    }
 }
 
 /** Cards in rows of [columns], each given a weighted modifier. */

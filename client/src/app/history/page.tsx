@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
 import { useAuth } from "@/lib/hooks/use-auth";
 import { useIsMounted } from "@/lib/hooks/use-is-mounted";
 import { useScrollRestoration } from "@/lib/hooks/use-scroll-restoration";
 import { useDebounce } from "@/lib/hooks/use-debounce";
 import { useTrackSelection } from "@/lib/hooks/use-track-selection";
+import { useSparsePagination } from "@/lib/hooks/use-sparse-pagination";
 import { startQueueAtom, type QueueSourceType } from "@/lib/store/server-queue";
 import {
   applySearchTermsToQueueAtom,
@@ -26,9 +26,11 @@ import { VirtualizedList } from "@/components/shared/virtualized-grid";
 import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { SongListHeader } from "@/components/shared/song-list-header";
-import { formatCount, formatTotalDuration } from "@/lib/utils/format";
+import { formatCount } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import type { Song } from "@/lib/api/types";
+
+const PAGE_SIZE = 100;
 
 const LAST_PLAYED_FIRST: SortConfig = {
   field: "lastPlayed",
@@ -54,37 +56,44 @@ export default function HistoryPage() {
   // Restore scroll position when navigating back to this page
   useScrollRestoration();
 
-  // Fetch play history from the server with server-side sort/filter
-  const { data: historyData, isLoading } = useQuery({
+  // The whole history, paged in as the list scrolls (server-side sort/filter)
+  const {
+    items: songs,
+    totalCount,
+    isLoading,
+    ensureRange,
+  } = useSparsePagination<Song>({
     queryKey: [
       "playHistory",
       sortConfig.field,
       sortConfig.direction,
       debouncedFilter,
     ],
-    queryFn: async () => {
+    pageSize: PAGE_SIZE,
+    fetchPage: async (offset) => {
       const client = getClient();
       if (!client) throw new Error("Not connected");
       const response = await client.getPlayHistory({
-        size: 50,
+        size: PAGE_SIZE,
+        offset,
         sort: sortConfig.field !== "custom" ? sortConfig.field : undefined,
         sortDir:
           sortConfig.field !== "custom" ? sortConfig.direction : undefined,
         filter: debouncedFilter.trim() || undefined,
         inlineImages: "small",
       });
-      return response.playHistory;
+      const entries = response.playHistory.entry ?? [];
+      return {
+        items: entries,
+        total: response.playHistory.total ?? offset + entries.length,
+      };
     },
     enabled: isReady,
-    placeholderData: (prev) => prev,
   });
 
-  // Songs come from server already sorted and filtered
-  const displaySongs: Song[] = historyData?.entry ?? [];
-
-  const totalDuration = displaySongs.reduce(
-    (acc, song) => acc + song.duration,
-    0,
+  // Unloaded rows are holes in the sparse array
+  const displaySongs: Song[] = songs.filter(
+    (song): song is Song => song !== undefined,
   );
 
   // Queue source for history - server materializes with same sort
@@ -206,10 +215,7 @@ export default function HistoryPage() {
         label="History"
         title="Recently Played"
         isLoading={isLoading}
-        subtitle={
-          !isLoading &&
-          `${formatCount(displaySongs.length, "song")} • ${formatTotalDuration(totalDuration)}`
-        }
+        subtitle={!isLoading && formatCount(totalCount, "song")}
       />
 
       {/* Action buttons and toolbar */}
@@ -234,7 +240,7 @@ export default function HistoryPage() {
 
       {/* Track list */}
       <div className={cn("px-4 lg:px-6 py-4", hasSelection && "select-none")}>
-        {displaySongs.length > 0 ? (
+        {totalCount > 0 || displaySongs.length > 0 ? (
           <>
             <SongListHeader
               columnVisibility={columnVisibility}
@@ -244,7 +250,8 @@ export default function HistoryPage() {
               onSortChange={setSortConfig}
             />
             <VirtualizedList
-              items={displaySongs}
+              items={songs}
+              totalCount={totalCount || undefined}
               renderItem={(song, index) => (
                 <SongRow
                   song={song}
@@ -275,6 +282,7 @@ export default function HistoryPage() {
               renderSkeleton={() => <SongRowSkeleton showCover showIndex />}
               getItemKey={(song) => song.id}
               estimateItemHeight={56}
+              ensureRange={ensureRange}
             />
           </>
         ) : debouncedFilter.trim() ? (

@@ -393,6 +393,10 @@ pub struct SessionParams {
 
 /// Maximum number of songs allowed in a single queue.
 const MAX_QUEUE_SIZE: usize = 50_000;
+/// Songs in a song radio: the seed and its 99 nearest neighbours, like the
+/// radio pages list (which send the ids they show, since picks are random).
+#[cfg_attr(not(feature = "bliss"), allow(dead_code))]
+const SONG_RADIO_SIZE: usize = 100;
 
 /// All queue endpoints require a session_id.
 /// Returns 400 Bad Request if missing.
@@ -2540,10 +2544,16 @@ async fn materialize_song_radio_songs(
     #[cfg(feature = "bliss")]
     {
         let similar =
-            crate::bliss::find_similar_songs(database, song_id, user_id, 50, None).await?;
+            crate::bliss::find_similar_songs(database, song_id, user_id, SONG_RADIO_SIZE - 1, None)
+                .await?;
         let mut song_ids: Vec<String> = Vec::with_capacity(similar.len() + 1);
         song_ids.push(song_id.to_string());
-        song_ids.extend(similar.into_iter().map(|(id, _)| id));
+        song_ids.extend(
+            similar
+                .into_iter()
+                .map(|(id, _)| id)
+                .filter(|id| id != song_id),
+        );
         Ok(repo::browse::get_songs_by_ids_for_user(database, &song_ids, user_id).await?)
     }
     #[cfg(not(feature = "bliss"))]
@@ -3059,23 +3069,33 @@ pub(crate) async fn materialize_queue_songs(
             .await
         }
         QueueSourceType::ContinueListening => {
-            let continue_listening = crate::api::common::lists::get_continue_listening_logic(
-                database,
-                user_id,
-                500,
-                0,
-                None,
-                crate::api::common::lists::ListViewOptions {
-                    filter: text_filter,
-                    sort: sort_field.as_deref(),
-                    sort_dir: sort_dir.as_deref(),
-                },
-            )
-            .await?;
+            // Every entry the Continue Listening page can scroll to, in pages.
+            const ENTRY_PAGE: i64 = 500;
+            let mut entries = Vec::new();
+            loop {
+                let page = crate::api::common::lists::get_continue_listening_logic(
+                    database,
+                    user_id,
+                    ENTRY_PAGE,
+                    entries.len() as i64,
+                    None,
+                    crate::api::common::lists::ListViewOptions {
+                        filter: text_filter,
+                        sort: sort_field.as_deref(),
+                        sort_dir: sort_dir.as_deref(),
+                    },
+                )
+                .await?;
+                let fetched = page.entries.len() as i64;
+                entries.extend(page.entries);
+                if fetched < ENTRY_PAGE || entries.len() as i64 >= page.total {
+                    break;
+                }
+            }
 
             let mut songs = Vec::new();
-            for item in continue_listening.entries {
-                if songs.len() >= 1000 {
+            for item in entries {
+                if songs.len() >= MAX_QUEUE_SIZE {
                     break;
                 }
 
@@ -3177,7 +3197,7 @@ pub(crate) async fn materialize_queue_songs(
                     _ => {}
                 }
             }
-            songs.truncate(1000);
+            songs.truncate(MAX_QUEUE_SIZE);
             Ok(songs)
         }
         QueueSourceType::ForgottenFavorites => {

@@ -230,7 +230,7 @@ class DownloadRepository @Inject constructor(
     private suspend fun fetchAlbumSongs(albumId: String): List<SongResponse> {
         val songs = mutableListOf<SongResponse>()
         var offset = 0
-        while (songs.size < MAX_CONTAINER_SONGS) {
+        while (true) {
             val page = apiProvider.requireApi().albumSongs(
                 albumId,
                 mapOf("offset" to offset.toString(), "count" to PAGE_SIZE.toString()),
@@ -245,7 +245,7 @@ class DownloadRepository @Inject constructor(
     private suspend fun fetchPlaylistSongs(playlistId: String): List<SongResponse> {
         val songs = mutableListOf<SongResponse>()
         var offset = 0
-        while (songs.size < MAX_CONTAINER_SONGS) {
+        while (true) {
             val page = apiProvider.requireApi().playlistSongs(
                 playlistId,
                 mapOf("offset" to offset.toString(), "count" to PAGE_SIZE.toString()),
@@ -263,7 +263,7 @@ class DownloadRepository @Inject constructor(
         var offset = 0
         // A random order continues across pages with the first page's seed
         var seed: Long? = null
-        while (songs.size < MAX_CONTAINER_SONGS) {
+        while (true) {
             val page = apiProvider.requireApi().smartPlaylistSongs(
                 smartPlaylistId,
                 buildMap {
@@ -282,7 +282,6 @@ class DownloadRepository @Inject constructor(
 
     private companion object {
         const val PAGE_SIZE = 200
-        const val MAX_CONTAINER_SONGS = 2000
     }
 }
 

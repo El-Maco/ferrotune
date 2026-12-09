@@ -11,6 +11,7 @@ import com.ferrotune.core.network.generated.ListeningStatsResponse
 import com.ferrotune.core.network.generated.MostLikedResponse
 import com.ferrotune.core.network.generated.MostPlayedRecentlyResponse
 import com.ferrotune.core.network.generated.PeriodReviewResponse
+import com.ferrotune.core.network.generated.SmartPlaylistSongsResponse
 import com.ferrotune.core.network.generated.SongResponse
 import com.ferrotune.core.network.generated.StatsResponse
 import com.ferrotune.core.network.generated.UserInfo
@@ -25,10 +26,11 @@ class HomeRepository @Inject constructor(
     suspend fun continueListening(
         size: Long = DEFAULT_SECTION_SIZE,
         sort: ViewSortConfig? = null,
+        offset: Long = 0,
     ): HomeContinueListeningSection = apiProvider.requireApi().continueListening(
         mapOf(
             "size" to size.toString(),
-            "offset" to "0",
+            "offset" to offset.toString(),
             "inlineImages" to INLINE_IMAGES,
         ) + sort.params(),
     )
@@ -37,34 +39,44 @@ class HomeRepository @Inject constructor(
         since: String,
         size: Long = DEFAULT_SECTION_SIZE,
         sort: ViewSortConfig? = null,
+        offset: Long = 0,
     ): MostPlayedRecentlyResponse = apiProvider.requireApi().mostPlayedRecently(
         mapOf(
             "size" to size.toString(),
-            "offset" to "0",
+            "offset" to offset.toString(),
             "since" to since,
             "inlineImages" to INLINE_IMAGES,
         ) + sort.params(),
     )
 
     /** The user's liked songs, most likes first. */
-    suspend fun mostLiked(size: Long = DEFAULT_SECTION_SIZE, sort: ViewSortConfig? = null): MostLikedResponse =
+    suspend fun mostLiked(
+        size: Long = DEFAULT_SECTION_SIZE,
+        sort: ViewSortConfig? = null,
+        offset: Long = 0,
+    ): MostLikedResponse =
         apiProvider.requireApi().mostLiked(
             mapOf(
                 "size" to size.toString(),
-                "offset" to "0",
+                "offset" to offset.toString(),
                 "inlineImages" to INLINE_IMAGES,
             ) + sort.params(),
         )
 
+    /** Later pages pass the first page's [seed] so the shuffle continues. */
     suspend fun forgottenFavorites(
         size: Long = DEFAULT_SECTION_SIZE,
         sort: ViewSortConfig? = null,
+        offset: Long = 0,
+        seed: Long? = null,
     ): HomeForgottenFavoritesSection = apiProvider.requireApi().forgottenFavorites(
-        mapOf(
-            "size" to size.toString(),
-            "offset" to "0",
-            "inlineImages" to INLINE_IMAGES,
-        ) + sort.params(),
+        buildMap {
+            put("size", size.toString())
+            put("offset", offset.toString())
+            put("inlineImages", INLINE_IMAGES)
+            seed?.let { put("seed", it.toString()) }
+            putAll(sort.params())
+        },
     )
 
     suspend fun albumList(
@@ -73,11 +85,12 @@ class HomeRepository @Inject constructor(
         since: String? = null,
         seed: Long? = null,
         sort: ViewSortConfig? = null,
+        offset: Long = 0,
     ): FerrotuneAlbumListResponse = apiProvider.requireApi().albums(
         buildMap {
             put("type", type)
             put("size", size.toString())
-            put("offset", "0")
+            put("offset", offset.toString())
             put("inlineImages", INLINE_IMAGES)
             since?.let { put("since", it) }
             seed?.let { put("seed", it.toString()) }
@@ -85,23 +98,27 @@ class HomeRepository @Inject constructor(
         },
     )
 
+    /** Later pages pass the first page's [continuation] (seed, count, seed song). */
     suspend fun similarTracks(
         size: Long = DEFAULT_SECTION_SIZE,
+        offset: Long = 0,
+        continuation: Map<String, String> = emptyMap(),
     ): DiscoveryResponse = apiProvider.requireApi().discoverySimilarSongs(
         mapOf(
             "size" to size.toString(),
-            "offset" to "0",
+            "offset" to offset.toString(),
             "inlineImages" to INLINE_IMAGES,
-        ),
+        ) + continuation,
     )
 
     suspend fun playlistSongs(
         playlistId: String,
         size: Long = DEFAULT_SECTION_SIZE,
+        offset: Long = 0,
     ): List<SongResponse> = apiProvider.requireApi().playlistSongs(
         playlistId,
         mapOf(
-            "offset" to "0",
+            "offset" to offset.toString(),
             "count" to size.toString(),
             "entryType" to "song",
             "inlineImages" to INLINE_IMAGES,
@@ -111,14 +128,17 @@ class HomeRepository @Inject constructor(
     suspend fun smartPlaylistSongs(
         smartPlaylistId: String,
         size: Long = DEFAULT_SECTION_SIZE,
-    ): List<SongResponse> = apiProvider.requireApi().smartPlaylistSongs(
+        offset: Long = 0,
+        seed: Long? = null,
+    ): SmartPlaylistSongsResponse = apiProvider.requireApi().smartPlaylistSongs(
         smartPlaylistId,
-        mapOf(
-            "offset" to "0",
-            "count" to size.toString(),
-            "inlineImages" to INLINE_IMAGES,
-        ),
-    ).songs
+        buildMap {
+            put("offset", offset.toString())
+            put("count", size.toString())
+            put("inlineImages", INLINE_IMAGES)
+            seed?.let { put("seed", it.toString()) }
+        },
+    )
 
     suspend fun stats(): StatsResponse = apiProvider.requireApi().stats()
 

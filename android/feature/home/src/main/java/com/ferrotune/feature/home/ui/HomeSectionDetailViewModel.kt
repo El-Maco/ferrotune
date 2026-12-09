@@ -19,6 +19,7 @@ import com.ferrotune.feature.home.data.DEFAULT_HOME_SECTIONS
 import com.ferrotune.feature.home.data.HomeLayoutPreferencesRepository
 import com.ferrotune.feature.home.data.HomeRepository
 import com.ferrotune.feature.home.data.HomeSectionConfig
+import com.ferrotune.feature.home.data.HomeSectionData
 import com.ferrotune.feature.home.data.HomeSectionLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -39,7 +40,13 @@ data class HomeSectionDetailUiState(
     val queueFilters: Map<String, JsonElement> = emptyMap(),
     /** The section's chosen order; null while loading or for sections without a sort. */
     val sort: ViewSortConfig? = null,
-)
+    /** Items in the whole section, when the server reports it. */
+    val total: Long? = null,
+    val loadingMore: Boolean = false,
+    val endReached: Boolean = false,
+) {
+    val itemCount: Int get() = songs.size + albums.size + entries.size
+}
 
 @HiltViewModel
 class HomeSectionDetailViewModel @Inject constructor(
@@ -63,8 +70,16 @@ class HomeSectionDetailViewModel @Inject constructor(
         load()
     }
 
+    /** The first page, kept so later pages continue its seeded order. */
+    private var firstPage: HomeSectionData? = null
+
+    /** Bumped by every reload, so a page that arrives after one is dropped. */
+    private var generation = 0
+
     fun load() {
-        state.update { it.copy(loading = true, error = null) }
+        val loadGeneration = ++generation
+        firstPage = null
+        state.update { it.copy(loading = true, error = null, loadingMore = false, endReached = false) }
         viewModelScope.launch {
             try {
                 layoutRepository.ensureLoaded()
@@ -80,7 +95,9 @@ class HomeSectionDetailViewModel @Inject constructor(
                         .takeIf { stored -> spec.options.any { it.key == stored.field } }
                         ?: spec.default
                 }
-                val data = sectionLoader.load(section, size = MAX_SECTION_ITEMS, sort = sort)
+                val data = sectionLoader.load(section, size = PAGE_SIZE, sort = sort)
+                if (loadGeneration != generation) return@launch
+                firstPage = data
                 state.update {
                     it.copy(
                         loading = false,
@@ -90,12 +107,53 @@ class HomeSectionDetailViewModel @Inject constructor(
                         albums = data.albums,
                         entries = data.entries,
                         queueFilters = data.queueFilters,
+                        total = data.total,
+                        endReached = data.isLastPage(loaded = data.itemCount, requested = PAGE_SIZE),
                     )
                 }
             } catch (e: Exception) {
+                if (loadGeneration != generation) return@launch
                 state.update {
                     it.copy(loading = false, error = e.message ?: "Failed to load section")
                 }
+            }
+        }
+    }
+
+    /** Loads the next page; the screen calls it as the list nears its end. */
+    fun loadMore() {
+        val current = state.value
+        val section = current.section ?: return
+        val first = firstPage ?: return
+        if (current.loading || current.loadingMore || current.endReached || current.error != null) return
+        val loadGeneration = generation
+        state.update { it.copy(loadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val page = sectionLoader.load(
+                    section,
+                    size = PAGE_SIZE,
+                    sort = current.sort,
+                    offset = current.itemCount.toLong(),
+                    first = first,
+                )
+                if (loadGeneration != generation) return@launch
+                state.update {
+                    val loaded = it.itemCount + page.itemCount
+                    it.copy(
+                        loadingMore = false,
+                        songs = it.songs + page.songs,
+                        albums = it.albums + page.albums,
+                        entries = it.entries + page.entries,
+                        total = page.total ?: it.total,
+                        endReached = page.isLastPage(loaded = loaded, requested = PAGE_SIZE),
+                    )
+                }
+            } catch (e: Exception) {
+                if (loadGeneration != generation) return@launch
+                // Keep what is loaded; scrolling back to the end retries.
+                state.update { it.copy(loadingMore = false) }
+                messages.failure("Couldn't load more", e)
             }
         }
     }
@@ -166,6 +224,12 @@ class HomeSectionDetailViewModel @Inject constructor(
     }
 
     companion object {
-        const val MAX_SECTION_ITEMS = 100L
+        const val PAGE_SIZE = 100L
     }
 }
+
+private val HomeSectionData.itemCount: Int get() = songs.size + albums.size + entries.size
+
+/** Whether [this] page ends the section: a short page, or everything the server counts. */
+private fun HomeSectionData.isLastPage(loaded: Int, requested: Long): Boolean =
+    itemCount < requested || (total != null && loaded >= total)

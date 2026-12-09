@@ -139,7 +139,7 @@ fun SongRadioScreen(
                                 menu = songMenu,
                                 selection = selection,
                                 index = index + 1,
-                                onPlay = { viewModel.play(song.id, index) },
+                                onPlay = { viewModel.play(song.id) },
                                 columns = songColumns.visible,
                             )
                         }

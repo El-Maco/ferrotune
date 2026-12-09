@@ -48,16 +48,25 @@ class SongRadioViewModel @Inject constructor(
         }
     }
 
-    fun play(startSongId: String? = null, startIndex: Int = 0, shuffle: Boolean = false) {
+    /**
+     * Plays the radio as listed: the seed, then the similar songs on screen.
+     * The server picks similar songs at random, so the queue gets these ids
+     * rather than a fresh pick (web radio page).
+     */
+    fun play(startSongId: String? = null, shuffle: Boolean = false) {
+        val current = state.value
+        val ids = radioSongIds(current.seed, current.similar)
+        if (ids.isEmpty()) return
         viewModelScope.launch {
             runCatching {
                 sessionStarter.startQueue(
                     QueueStartSpec(
                         sourceType = SOURCE_TYPE_SONG_RADIO,
                         sourceId = seedSongId,
-                        sourceName = state.value.seed?.let { "${it.title} Radio" },
+                        sourceName = current.seed?.let { "${it.title} Radio" },
+                        songIds = ids,
                         startSongId = startSongId,
-                        startIndex = startIndex,
+                        startIndex = startSongId?.let { ids.indexOf(it).coerceAtLeast(0) } ?: 0,
                         shuffle = shuffle,
                     ),
                 )
@@ -69,3 +78,7 @@ class SongRadioViewModel @Inject constructor(
         const val SOURCE_TYPE_SONG_RADIO = "songRadio"
     }
 }
+
+/** The radio's queue: the seed first, then the similar songs without it. */
+internal fun radioSongIds(seed: SongResponse?, similar: List<SongResponse>): List<String> =
+    listOfNotNull(seed?.id) + similar.map { it.id }.filter { it != seed?.id }
