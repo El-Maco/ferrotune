@@ -62,6 +62,25 @@ import com.ferrotune.core.network.generated.HomePageResponse
 import com.ferrotune.core.network.generated.ImportPlaylistRequest
 import com.ferrotune.core.network.generated.ImportPlaylistResponse
 import com.ferrotune.core.network.generated.LibrariesResponse
+import com.ferrotune.core.network.generated.LidarrAlbumMonitorRequest
+import com.ferrotune.core.network.generated.LidarrArtistDetailResponse
+import com.ferrotune.core.network.generated.LidarrArtistMonitorRequest
+import com.ferrotune.core.network.generated.LidarrCommandRequest
+import com.ferrotune.core.network.generated.LidarrCommandResponse
+import com.ferrotune.core.network.generated.LidarrMatchResponse
+import com.ferrotune.core.network.generated.LidarrProfilesResponse
+import com.ferrotune.core.network.generated.LidarrRemovalPreviewResponse
+import com.ferrotune.core.network.generated.LidarrRemovalRequest
+import com.ferrotune.core.network.generated.LidarrRemovalResponse
+import com.ferrotune.core.network.generated.LidarrSearchResponse
+import com.ferrotune.core.network.generated.LidarrStatusResponse
+import com.ferrotune.core.network.generated.LidarrTestMappingRequest
+import com.ferrotune.core.network.generated.LidarrTestMappingResponse
+import com.ferrotune.core.network.generated.LidarrTestRequest
+import com.ferrotune.core.network.generated.LidarrTestResponse
+import com.ferrotune.core.network.generated.UpdateLidarrConfigRequest
+import com.ferrotune.core.network.generated.AddLidarrArtistRequest
+import com.ferrotune.core.network.generated.AddLidarrArtistResponse
 import com.ferrotune.core.network.generated.ListeningStatsResponse
 import com.ferrotune.core.network.generated.LogListeningResponse
 import com.ferrotune.core.network.generated.MatchMissingEntryRequest
@@ -533,4 +552,58 @@ interface FerrotuneApi {
         @Path("id") id: String,
         @Body request: MaterializeSmartPlaylistRequest,
     ): MaterializeSmartPlaylistResponse
+
+    // Optional Lidarr integration (admin only; the server hides it otherwise).
+    @GET("api/lidarr/status")
+    suspend fun lidarrStatus(): LidarrStatusResponse
+
+    @PUT("api/lidarr/config")
+    suspend fun updateLidarrConfig(@Body request: UpdateLidarrConfigRequest): LidarrStatusResponse
+
+    @POST("api/lidarr/test")
+    suspend fun testLidarr(@Body request: LidarrTestRequest): LidarrTestResponse
+
+    @POST("api/lidarr/test-mapping")
+    suspend fun testLidarrMapping(@Body request: LidarrTestMappingRequest): LidarrTestMappingResponse
+
+    @GET("api/lidarr/profiles")
+    suspend fun lidarrProfiles(): LidarrProfilesResponse
+
+    @GET("api/lidarr/search")
+    suspend fun searchLidarr(
+        @Query("query") query: String,
+        @Query("kind") kind: String = "all",
+    ): LidarrSearchResponse
+
+    @GET("api/lidarr/artists/{foreignArtistId}")
+    suspend fun lidarrArtist(
+        @Path("foreignArtistId") foreignArtistId: String,
+    ): LidarrArtistDetailResponse
+
+    @POST("api/lidarr/artists")
+    suspend fun addLidarrArtist(@Body request: AddLidarrArtistRequest): AddLidarrArtistResponse
+
+    @PUT("api/lidarr/artists/monitor")
+    suspend fun setLidarrArtistsMonitored(@Body request: LidarrArtistMonitorRequest)
+
+    @PUT("api/lidarr/albums/monitor")
+    suspend fun setLidarrAlbumsMonitored(@Body request: LidarrAlbumMonitorRequest)
+
+    @POST("api/lidarr/commands")
+    suspend fun lidarrCommand(@Body request: LidarrCommandRequest): LidarrCommandResponse
+
+    @GET("api/lidarr/match")
+    suspend fun lidarrMatch(
+        @Query("entityType") entityType: String,
+        @Query("id") id: String,
+    ): LidarrMatchResponse
+
+    @GET("api/lidarr/removal-preview")
+    suspend fun lidarrRemovalPreview(
+        @Query("entityType") entityType: String,
+        @Query("id") id: String,
+    ): LidarrRemovalPreviewResponse
+
+    @POST("api/lidarr/remove")
+    suspend fun removeLidarrEntity(@Body request: LidarrRemovalRequest): LidarrRemovalResponse
 }

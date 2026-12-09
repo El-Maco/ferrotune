@@ -64,6 +64,25 @@ import com.ferrotune.core.network.generated.HomePageResponse
 import com.ferrotune.core.network.generated.ImportPlaylistRequest
 import com.ferrotune.core.network.generated.ImportPlaylistResponse
 import com.ferrotune.core.network.generated.LibrariesResponse
+import com.ferrotune.core.network.generated.LidarrAlbumMonitorRequest
+import com.ferrotune.core.network.generated.LidarrArtistDetailResponse
+import com.ferrotune.core.network.generated.LidarrArtistMonitorRequest
+import com.ferrotune.core.network.generated.LidarrCommandRequest
+import com.ferrotune.core.network.generated.LidarrCommandResponse
+import com.ferrotune.core.network.generated.LidarrMatchResponse
+import com.ferrotune.core.network.generated.LidarrProfilesResponse
+import com.ferrotune.core.network.generated.LidarrRemovalPreviewResponse
+import com.ferrotune.core.network.generated.LidarrRemovalRequest
+import com.ferrotune.core.network.generated.LidarrRemovalResponse
+import com.ferrotune.core.network.generated.LidarrSearchResponse
+import com.ferrotune.core.network.generated.LidarrStatusResponse
+import com.ferrotune.core.network.generated.LidarrTestMappingRequest
+import com.ferrotune.core.network.generated.LidarrTestMappingResponse
+import com.ferrotune.core.network.generated.LidarrTestRequest
+import com.ferrotune.core.network.generated.LidarrTestResponse
+import com.ferrotune.core.network.generated.UpdateLidarrConfigRequest
+import com.ferrotune.core.network.generated.AddLidarrArtistRequest
+import com.ferrotune.core.network.generated.AddLidarrArtistResponse
 import com.ferrotune.core.network.generated.ListeningStatsResponse
 import com.ferrotune.core.network.generated.LogListeningResponse
 import com.ferrotune.core.network.generated.MatchMissingEntryRequest
@@ -155,6 +174,7 @@ open class FakeFerrotuneApi(
         { _, _ -> error("unused") },
     private val onImportPlaylist: (ImportPlaylistRequest) -> ImportPlaylistResponse =
         { error("unused") },
+    private val onLidarrStatus: () -> LidarrStatusResponse = { error("unused") },
 ) : FerrotuneApi {
 
     override suspend fun login(request: AuthLoginRequest): AuthLoginResponseDto = error("unused")
@@ -449,4 +469,48 @@ open class FakeFerrotuneApi(
         id: String,
         request: MaterializeSmartPlaylistRequest,
     ): MaterializeSmartPlaylistResponse = error("unused")
+
+    override suspend fun lidarrStatus(): LidarrStatusResponse = onLidarrStatus()
+
+    override suspend fun updateLidarrConfig(
+        request: UpdateLidarrConfigRequest,
+    ): LidarrStatusResponse = error("unused")
+
+    override suspend fun testLidarr(request: LidarrTestRequest): LidarrTestResponse = error("unused")
+
+    override suspend fun testLidarrMapping(
+        request: LidarrTestMappingRequest,
+    ): LidarrTestMappingResponse = error("unused")
+
+    override suspend fun lidarrProfiles(): LidarrProfilesResponse = error("unused")
+
+    override suspend fun searchLidarr(query: String, kind: String): LidarrSearchResponse =
+        error("unused")
+
+    override suspend fun lidarrArtist(foreignArtistId: String): LidarrArtistDetailResponse =
+        error("unused")
+
+    override suspend fun addLidarrArtist(request: AddLidarrArtistRequest): AddLidarrArtistResponse =
+        error("unused")
+
+    override suspend fun setLidarrArtistsMonitored(request: LidarrArtistMonitorRequest) =
+        error("unused")
+
+    override suspend fun setLidarrAlbumsMonitored(request: LidarrAlbumMonitorRequest) =
+        error("unused")
+
+    override suspend fun lidarrCommand(request: LidarrCommandRequest): LidarrCommandResponse =
+        error("unused")
+
+    override suspend fun lidarrMatch(entityType: String, id: String): LidarrMatchResponse =
+        error("unused")
+
+    override suspend fun lidarrRemovalPreview(
+        entityType: String,
+        id: String,
+    ): LidarrRemovalPreviewResponse = error("unused")
+
+    override suspend fun removeLidarrEntity(
+        request: LidarrRemovalRequest,
+    ): LidarrRemovalResponse = error("unused")
 }

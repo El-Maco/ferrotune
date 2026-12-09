@@ -59,7 +59,7 @@ export function AlbumContextMenu({ album, children }: AlbumContextMenuProps) {
         handleRemoveDownload,
       }}
       state={{ isStarred, isDownloaded }}
-      album={{ artistId: album.artistId }}
+      album={{ artistId: album.artistId, id: album.id, name: album.name }}
     />
   );
 
@@ -158,7 +158,7 @@ export function AlbumDropdownMenu({
         handleRemoveDownload,
       }}
       state={{ isStarred, isDownloaded }}
-      album={{ artistId: album.artistId }}
+      album={{ artistId: album.artistId, id: album.id, name: album.name }}
     />
   );
 

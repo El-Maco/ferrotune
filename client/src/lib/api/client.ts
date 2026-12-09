@@ -155,6 +155,25 @@ import type { HomePageResponse } from "./generated/HomePageResponse";
 import type { DiscoveryResponse } from "./generated/DiscoveryResponse";
 import type { HomeContinueListeningSection } from "./generated/HomeContinueListeningSection";
 import type { FerrotuneSimilarSongsResponse } from "./generated/FerrotuneSimilarSongsResponse";
+import type { LidarrStatusResponse } from "./generated/LidarrStatusResponse";
+import type { UpdateLidarrConfigRequest } from "./generated/UpdateLidarrConfigRequest";
+import type { LidarrTestRequest } from "./generated/LidarrTestRequest";
+import type { LidarrTestResponse } from "./generated/LidarrTestResponse";
+import type { LidarrTestMappingRequest } from "./generated/LidarrTestMappingRequest";
+import type { LidarrTestMappingResponse } from "./generated/LidarrTestMappingResponse";
+import type { LidarrProfilesResponse } from "./generated/LidarrProfilesResponse";
+import type { LidarrSearchResponse } from "./generated/LidarrSearchResponse";
+import type { LidarrArtistDetailResponse } from "./generated/LidarrArtistDetailResponse";
+import type { AddLidarrArtistRequest } from "./generated/AddLidarrArtistRequest";
+import type { AddLidarrArtistResponse } from "./generated/AddLidarrArtistResponse";
+import type { LidarrArtistMonitorRequest } from "./generated/LidarrArtistMonitorRequest";
+import type { LidarrAlbumMonitorRequest } from "./generated/LidarrAlbumMonitorRequest";
+import type { LidarrCommandRequest } from "./generated/LidarrCommandRequest";
+import type { LidarrCommandResponse } from "./generated/LidarrCommandResponse";
+import type { LidarrMatchResponse } from "./generated/LidarrMatchResponse";
+import type { LidarrRemovalPreviewResponse } from "./generated/LidarrRemovalPreviewResponse";
+import type { LidarrRemovalRequest } from "./generated/LidarrRemovalRequest";
+import type { LidarrRemovalResponse } from "./generated/LidarrRemovalResponse";
 
 /** A collection source for queue/playlist commands; `sourceId` may be omitted. */
 type QueueSourceInput = Omit<QueueSourceRequest, "sourceId"> & {
@@ -887,6 +906,133 @@ export class FerrotuneClient {
 
   async disconnectLastfm(): Promise<LastfmConnectResponse> {
     return this.request("/api/lastfm/disconnect", { method: "POST" });
+  }
+
+  // ============================================================================
+  // Optional Lidarr integration (admin only)
+  // ============================================================================
+
+  /** Feature gate + connection state. Admin-only; disabled = hidden in the UI. */
+  async getLidarrStatus(): Promise<LidarrStatusResponse> {
+    return this.request("/api/lidarr/status");
+  }
+
+  async updateLidarrConfig(
+    request: UpdateLidarrConfigRequest,
+  ): Promise<LidarrStatusResponse> {
+    return this.request("/api/lidarr/config", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async testLidarr(request: LidarrTestRequest): Promise<LidarrTestResponse> {
+    return this.request("/api/lidarr/test", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async getLidarrProfiles(): Promise<LidarrProfilesResponse> {
+    return this.request("/api/lidarr/profiles");
+  }
+
+  async testLidarrMapping(
+    request: LidarrTestMappingRequest,
+  ): Promise<LidarrTestMappingResponse> {
+    return this.request("/api/lidarr/test-mapping", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async searchLidarr(params: {
+    query: string;
+    kind?: "all" | "artist" | "album";
+  }): Promise<LidarrSearchResponse> {
+    return this.request(
+      buildEndpoint("/api/lidarr/search", {
+        query: params.query,
+        kind: params.kind,
+      }),
+    );
+  }
+
+  async getLidarrArtist(
+    foreignArtistId: string,
+  ): Promise<LidarrArtistDetailResponse> {
+    return this.request(
+      `/api/lidarr/artists/${encodeURIComponent(foreignArtistId)}`,
+    );
+  }
+
+  async addLidarrArtist(
+    request: AddLidarrArtistRequest,
+  ): Promise<AddLidarrArtistResponse> {
+    return this.request("/api/lidarr/artists", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async setLidarrArtistsMonitored(
+    request: LidarrArtistMonitorRequest,
+  ): Promise<{ success: boolean }> {
+    return this.request("/api/lidarr/artists/monitor", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async setLidarrAlbumsMonitored(
+    request: LidarrAlbumMonitorRequest,
+  ): Promise<{ success: boolean }> {
+    return this.request("/api/lidarr/albums/monitor", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async lidarrCommand(
+    request: LidarrCommandRequest,
+  ): Promise<LidarrCommandResponse> {
+    return this.request("/api/lidarr/commands", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async getLidarrMatch(params: {
+    entityType: "artist" | "album" | "song";
+    id: string;
+  }): Promise<LidarrMatchResponse> {
+    return this.request(
+      buildEndpoint("/api/lidarr/match", {
+        entityType: params.entityType,
+        id: params.id,
+      }),
+    );
+  }
+
+  async getLidarrRemovalPreview(params: {
+    entityType: "artist" | "album" | "song";
+    id: string;
+  }): Promise<LidarrRemovalPreviewResponse> {
+    return this.request(
+      buildEndpoint("/api/lidarr/removal-preview", {
+        entityType: params.entityType,
+        id: params.id,
+      }),
+    );
+  }
+
+  async removeLidarrEntity(
+    request: LidarrRemovalRequest,
+  ): Promise<LidarrRemovalResponse> {
+    return this.request("/api/lidarr/remove", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
   }
 
   // Playlist endpoints

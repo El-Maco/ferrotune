@@ -237,6 +237,8 @@ pub async fn get_all_config(
 
     let config: HashMap<String, serde_json::Value> = rows
         .into_iter()
+        // Credentials are write-only even for the admin config dump.
+        .filter(|(key, _)| key != crate::lidarr::config::KEY_API_KEY)
         .filter_map(|(key, value)| serde_json::from_str(&value).ok().map(|v| (key, v)))
         .collect();
 

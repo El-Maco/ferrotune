@@ -80,7 +80,7 @@ export default defineConfig(({ command }) => {
       strictPort: true,
       allowedHosts: true,
       proxy: {
-        "/api": "http://localhost:4040",
+        "/api": process.env.VITE_API_PROXY ?? "http://localhost:4040",
       },
     },
     preview: {

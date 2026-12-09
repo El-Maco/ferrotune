@@ -868,6 +868,7 @@ export function SongContextMenu({
             id: song.id,
             artistId: song.artistId,
             albumId: song.albumId,
+            title: song.title,
           }}
           isDownloaded={isDownloaded}
         />
@@ -1122,6 +1123,7 @@ export function SongDropdownMenu({
           id: song.id,
           artistId: song.artistId,
           albumId: song.albumId,
+          title: song.title,
         }}
         isDownloaded={isDownloaded}
       />

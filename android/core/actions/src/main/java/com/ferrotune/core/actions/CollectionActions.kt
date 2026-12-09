@@ -177,6 +177,18 @@ fun CollectionMenuSheet(
     val target = state.target ?: return
     val actions = LocalMediaActions.current
     val starred = target.starred?.let { viewModel.starredOverrides[target.sourceId] ?: it }
+    val lidarrEntityType = when (target.sourceType) {
+        CollectionSource.ARTIST -> "artist"
+        CollectionSource.ALBUM -> "album"
+        else -> null
+    }
+    val lidarrActions = lidarrEntityType?.let { type ->
+        lidarrMenuActions(
+            entityType = type,
+            entityId = target.sourceId,
+            entityName = target.name.orEmpty(),
+        )
+    }.orEmpty()
     MediaActionSheet(
         expanded = true,
         onDismiss = state::close,
@@ -197,6 +209,7 @@ fun CollectionMenuSheet(
                 },
             )
             addAll(extraActions(target))
+            addAll(lidarrActions)
             if (starred != null) {
                 add(
                     MediaAction(

@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,8 @@ import com.ferrotune.core.actions.CollectionMenuState
 import com.ferrotune.core.actions.CollectionSource
 import com.ferrotune.core.actions.CollectionTarget
 import com.ferrotune.core.actions.CoverSize
+import com.ferrotune.core.actions.LidarrStatusBadge
+import com.ferrotune.core.actions.LidarrViewModel
 import com.ferrotune.core.actions.LocalMediaActions
 import com.ferrotune.core.actions.SongActionsViewModel
 import com.ferrotune.core.actions.SongMenuSheet
@@ -100,9 +103,21 @@ fun ArtistDetailScreen(
     val songMenu = rememberSongMenuState()
     val songColumns = rememberSongColumnsState(SongListView.ARTIST, ArtistSongColumns)
     val collectionMenu = rememberCollectionMenuState()
+    val lidarrViewModel: LidarrViewModel = hiltViewModel()
     val nowPlaying = rememberNowPlaying()
     var sortMenuOpen by remember { mutableStateOf(false) }
     val artist = state.artist
+    LaunchedEffect(artist?.id) {
+        lidarrViewModel.removals.collect { event ->
+            if (
+                event.entityType == "artist" &&
+                event.entityId == artist?.id &&
+                event.localFilesRemoved
+            ) {
+                onBack()
+            }
+        }
+    }
     val columns = gridColumns()
     val actions = LocalMediaActions.current
 
@@ -200,6 +215,15 @@ fun ArtistDetailScreen(
                     }
                 }
                 item(key = ACTION_BAR_ITEM_KEY) { actionBar() }
+                item(key = "lidarr-badge") {
+                    artist?.let {
+                        LidarrStatusBadge(
+                            entityType = "artist",
+                            entityId = it.id,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
 
                 if (state.error != null && artist == null) {
                     item(key = "error") { ErrorState(message = state.error!!) }

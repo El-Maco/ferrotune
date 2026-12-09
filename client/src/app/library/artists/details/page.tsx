@@ -32,6 +32,7 @@ import {
 } from "@/components/shared/virtualized-grid";
 import { ArtistDropdownMenu } from "@/components/browse/artist-context-menu";
 import { DetailHeader } from "@/components/shared/detail-header";
+import { LidarrStatusBadge } from "@/components/lidarr/lidarr-status-badge";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { ActionBar } from "@/components/shared/action-bar";
 import {
@@ -277,7 +278,12 @@ function ArtistDetailContent() {
         label="Artist"
         title={artistData?.name || "Artist"}
         isLoading={isArtistLoading}
-        subtitle={formatCount(artistData?.albumCount ?? 0, "album")}
+        subtitle={
+          <span className="inline-flex items-center gap-2">
+            {formatCount(artistData?.albumCount ?? 0, "album")}
+            <LidarrStatusBadge entityType="artist" entityId={artistData?.id} />
+          </span>
+        }
       />
 
       {/* Action bar - only show toolbar for songs, not albums */}

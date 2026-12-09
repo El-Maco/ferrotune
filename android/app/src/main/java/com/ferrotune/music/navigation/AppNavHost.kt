@@ -46,6 +46,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.ferrotune.core.actions.LidarrRemovalDialogHost
 import com.ferrotune.core.actions.LocalServerUrl
 import com.ferrotune.core.designsystem.components.ConfirmDialog
 import com.ferrotune.core.designsystem.components.LocalSheetOverlay
@@ -395,6 +396,7 @@ private fun FerrotuneAppContent(
                         username = state.activeAccount?.username,
                         accounts = state.accounts,
                         activeAccountId = state.activeAccount?.id,
+                        isAdmin = state.activeAccount?.isAdmin == true,
                         onSwitchAccount = viewModel::switchAccount,
                         onAddAccount = { navController.navigate(Routes.LOGIN) },
                         onOpenHomeLayout = {
@@ -459,6 +461,7 @@ private fun FerrotuneAppContent(
             onOpenChange = { nowPlayingOpen = it },
         )
         QueuePanelHost(state = queuePanel)
+        LidarrRemovalDialogHost()
         // Above the bottom navigation and mini player, clear of the mini
         // player's waveform scrubber, where it stays out of the way.
         FeedbackOverlay(

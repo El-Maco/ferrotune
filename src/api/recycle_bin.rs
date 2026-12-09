@@ -135,10 +135,19 @@ pub async fn mark_for_deletion(
         return Err(Error::InvalidRequest("No song IDs provided".to_string()).into());
     }
 
+    let response = mark_songs_internal(&state, &request.song_ids).await;
+    Ok(Json(response))
+}
+
+/// Shared soft-delete used by the recycle-bin endpoint and Lidarr removal.
+pub(crate) async fn mark_songs_internal(
+    state: &AppState,
+    song_ids: &[String],
+) -> MarkForDeletionResponse {
     let now = Utc::now();
     let mut marked_count = 0;
 
-    for song_id in &request.song_ids {
+    for song_id in song_ids {
         let affected =
             crate::db::repo::recycle_bin::mark_for_deletion(&state.database, song_id, now).await;
 
@@ -147,7 +156,7 @@ pub async fn mark_for_deletion(
         }
     }
 
-    Ok(Json(MarkForDeletionResponse {
+    MarkForDeletionResponse {
         success: true,
         marked_count,
         message: format!(
@@ -155,7 +164,7 @@ pub async fn mark_for_deletion(
             marked_count,
             if marked_count == 1 { "" } else { "s" }
         ),
-    }))
+    }
 }
 
 /// Restore songs from recycle bin
@@ -233,7 +242,7 @@ pub async fn list_recycle_bin(
 }
 
 /// Internal helper to delete songs - returns the response data
-async fn delete_songs_internal(
+pub(crate) async fn delete_songs_internal(
     state: &AppState,
     song_ids: &[String],
     require_marked: bool,

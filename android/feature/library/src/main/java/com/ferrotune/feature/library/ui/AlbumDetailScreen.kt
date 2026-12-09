@@ -22,14 +22,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.ferrotune.core.actions.CollectionMenuSheet
 import com.ferrotune.core.actions.CollectionSource
 import com.ferrotune.core.actions.CollectionTarget
+import com.ferrotune.core.actions.LidarrStatusBadge
+import com.ferrotune.core.actions.LidarrViewModel
 import com.ferrotune.core.actions.LocalMediaActions
 import com.ferrotune.core.actions.SongActionsViewModel
 import com.ferrotune.core.actions.SongMenuSheet
@@ -78,7 +82,19 @@ fun AlbumDetailScreen(
     val songColumns = rememberSongColumnsState(SongListView.ALBUM, ALBUM_SONG_COLUMNS)
     val albumMenu = rememberCollectionMenuState()
     val nowPlaying = rememberNowPlaying()
+    val lidarrViewModel: LidarrViewModel = hiltViewModel()
     val album = state.album
+    LaunchedEffect(album?.id) {
+        lidarrViewModel.removals.collect { event ->
+            if (
+                event.entityType == "album" &&
+                event.entityId == album?.id &&
+                event.localFilesRemoved
+            ) {
+                onBack()
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -184,6 +200,15 @@ fun AlbumDetailScreen(
                     }
                 }
                 item(key = ACTION_BAR_ITEM_KEY) { actionBar() }
+                item(key = "lidarr-badge") {
+                    album?.let {
+                        LidarrStatusBadge(
+                            entityType = "album",
+                            entityId = it.id,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 if (state.error != null && album == null) {
                     item(key = "error") { ErrorState(message = state.error!!) }
                 } else {

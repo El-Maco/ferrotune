@@ -22,6 +22,7 @@ import { SongRow, SongRowSkeleton } from "@/components/browse/song-row";
 import { AlbumDropdownMenu } from "@/components/browse/album-context-menu";
 import { BulkActionsBar } from "@/components/shared/bulk-actions-bar";
 import { DetailHeader } from "@/components/shared/detail-header";
+import { LidarrStatusBadge } from "@/components/lidarr/lidarr-status-badge";
 import { ActionBar } from "@/components/shared/action-bar";
 import {
   SongListToolbar,
@@ -277,6 +278,7 @@ function AlbumDetailContent() {
               <span>{formatCount(albumData.songCount ?? 0, "song")}</span>
               <span>•</span>
               <span>{formatTotalDuration(totalDuration)}</span>
+              <LidarrStatusBadge entityType="album" entityId={albumData.id} />
             </>
           )
         }

@@ -267,6 +267,11 @@ fun SongMenuSheet(
     val actions = LocalMediaActions.current
     val flags = rememberSongFlags(target.id, target.starred, target.rating, target.likeCount, target.lastLiked)
     val disabled = target.id in rememberDisabledSongIds()
+    val lidarrActions = lidarrMenuActions(
+        entityType = "song",
+        entityId = target.id,
+        entityName = target.title,
+    )
     MediaActionSheet(
         expanded = true,
         onDismiss = state::close,
@@ -289,6 +294,7 @@ fun SongMenuSheet(
                 },
             )
             addAll(extraActions(target))
+            addAll(lidarrActions)
             add(
                 MediaAction(
                     label = if (flags.starred) "Remove from favorites" else "Add to favorites",

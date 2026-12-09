@@ -3,6 +3,7 @@ import { useAtom } from "jotai";
 import { useTheme } from "next-themes";
 import { useQuery } from "@tanstack/react-query";
 import { LastfmCard } from "./lastfm-card";
+import { LidarrCard } from "./lidarr-card";
 import { DownloadsSettingsCard } from "./downloads-card";
 import { isTauriMobile } from "@/lib/tauri";
 import { motion } from "motion/react";
@@ -740,6 +741,18 @@ export default function SettingsPage() {
                 </Button>
               </CardHeader>
             </Card>
+          </motion.div>
+        )}
+
+        {/* Lidarr integration (admin only) */}
+        {isAdmin && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.13 }}
+            className="scroll-mt-32"
+          >
+            <LidarrCard />
           </motion.div>
         )}
 

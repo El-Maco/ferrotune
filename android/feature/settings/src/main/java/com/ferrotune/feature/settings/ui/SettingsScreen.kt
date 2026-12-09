@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -85,6 +86,7 @@ import kotlinx.coroutines.launch
 private enum class SettingsSection(val label: String, val icon: ImageVector) {
     CONNECTION("Connection", Icons.Filled.Storage),
     LIBRARY("Library", Icons.Filled.BarChart),
+    LIDARR("Lidarr", Icons.Filled.Radio),
     HOME("Home", Icons.Filled.ViewAgenda),
     PLAYBACK("Playback", Icons.Filled.MusicNote),
     DOWNLOADS("Downloads", Icons.Filled.Download),
@@ -104,6 +106,7 @@ fun SettingsScreen(
     username: String?,
     accounts: List<Account>,
     activeAccountId: String?,
+    isAdmin: Boolean,
     onSwitchAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenHomeLayout: () -> Unit,
@@ -141,10 +144,14 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SettingsSection.entries.forEach { section ->
+                    if (section == SettingsSection.LIDARR && !isAdmin) return@forEach
+                    val sectionIndex = SettingsSection.entries
+                        .filter { it != SettingsSection.LIDARR || isAdmin }
+                        .indexOf(section)
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { scope.launch { listState.animateScrollToItem(section.ordinal) } }
+                            .clickable { scope.launch { listState.animateScrollToItem(sectionIndex) } }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -276,6 +283,12 @@ fun SettingsScreen(
                             StatTile("Playtime", formatTotalDuration(s.totalDurationSeconds), Icons.Filled.BarChart, Modifier.weight(1f))
                         }
                     }
+                }
+            }
+
+            if (isAdmin) {
+                item(key = SettingsSection.LIDARR) {
+                    LidarrSettingsSection()
                 }
             }
 

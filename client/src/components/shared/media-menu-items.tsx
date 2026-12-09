@@ -25,6 +25,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { LidarrMenuSection } from "@/components/lidarr/lidarr-menu-section";
 
 // ===================================
 // Types for polymorphic menu items
@@ -118,6 +119,8 @@ export interface AlbumMenuItemsProps {
   };
   album: {
     artistId: string;
+    id?: string;
+    name?: string;
   };
 }
 
@@ -210,6 +213,14 @@ export function AlbumMenuItems({
           onClick: () => handlers.setDetailsOpen(true),
         },
       )}
+      {album.id && (
+        <LidarrMenuSection
+          components={components}
+          entityType="album"
+          entityId={album.id}
+          entityName={album.name}
+        />
+      )}
     </>
   );
 }
@@ -238,12 +249,17 @@ export interface ArtistMenuItemsProps {
     /** Mobile-only: whether the artist has a completed offline download. */
     isDownloaded?: boolean;
   };
+  artist?: {
+    id: string;
+    name?: string;
+  };
 }
 
 export function ArtistMenuItems({
   components,
   handlers,
   state,
+  artist,
 }: ArtistMenuItemsProps) {
   const { Item, Separator } = components;
 
@@ -322,6 +338,14 @@ export function ArtistMenuItems({
           label: "View Details",
           onClick: () => handlers.setDetailsOpen(true),
         },
+      )}
+      {artist?.id && (
+        <LidarrMenuSection
+          components={components}
+          entityType="artist"
+          entityId={artist.id}
+          entityName={artist.name}
+        />
       )}
     </>
   );
@@ -647,6 +671,7 @@ export interface SongMenuItemsNavigationProps {
     id: string;
     artistId: string;
     albumId?: string | null;
+    title?: string;
   };
   /** Mobile-only: when true, show "Remove Download" instead of "Download". */
   isDownloaded?: boolean;
@@ -712,6 +737,12 @@ export function SongMenuItemsNavigation({
           onClick: () => handlers.setDetailsOpen(true),
         },
       )}
+      <LidarrMenuSection
+        components={components}
+        entityType="song"
+        entityId={song.id}
+        entityName={song.title}
+      />
     </>
   );
 }

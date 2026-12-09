@@ -2,7 +2,7 @@
 
 use super::{
     auth_routes, browse, directory, disabled_songs, discovery, duplicates, filesystem, history,
-    history_admin, home, lastfm, listening, lists, match_dictionary, media, music_folders,
+    history_admin, home, lastfm, lidarr, listening, lists, match_dictionary, media, music_folders,
     oidc_routes, playlists, playqueue, preferences, push_devices, queue, recycle_bin, scan,
     scrobbles, search, server_config, sessions, setup, shuffle_exclude, smart_playlists, songs,
     starring, stats, tagger, tagger_session, tags, testing, users, waveform,
@@ -265,6 +265,30 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/lastfm/config",
             get(lastfm::get_config).put(lastfm::save_config),
         )
+        // Optional Lidarr integration (admin only; disabled = hidden)
+        .route("/lidarr/status", get(lidarr::get_status))
+        .route("/lidarr/config", axum::routing::put(lidarr::update_config))
+        .route("/lidarr/test", post(lidarr::test_connection))
+        .route("/lidarr/test-mapping", post(lidarr::test_mapping))
+        .route("/lidarr/profiles", get(lidarr::get_profiles))
+        .route("/lidarr/search", get(lidarr::search))
+        .route("/lidarr/artists", post(lidarr::add_artist))
+        .route(
+            "/lidarr/artists/monitor",
+            axum::routing::put(lidarr::set_artist_monitored),
+        )
+        .route(
+            "/lidarr/artists/{foreign_artist_id}",
+            get(lidarr::get_artist_detail),
+        )
+        .route(
+            "/lidarr/albums/monitor",
+            axum::routing::put(lidarr::set_album_monitored),
+        )
+        .route("/lidarr/commands", post(lidarr::send_command))
+        .route("/lidarr/match", get(lidarr::get_match))
+        .route("/lidarr/removal-preview", get(lidarr::get_removal_preview))
+        .route("/lidarr/remove", post(lidarr::remove_entity))
         // Waveform endpoints
         .route("/songs/{id}/waveform", get(waveform::get_waveform))
         .route("/songs/{id}/like", post(starring::toggle_song_like))

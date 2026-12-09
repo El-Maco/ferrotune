@@ -9,6 +9,7 @@ import { SwipeableFooter } from "@/components/layout/swipeable-footer";
 import { QueueSidebar } from "@/components/queue/queue";
 import { MobileQueueSheet } from "@/components/queue/mobile-queue-sheet";
 import { FullscreenPlayer } from "@/components/player/fullscreen-player";
+import { LidarrRemovalDialogHost } from "@/components/lidarr/lidarr-removal-dialog";
 import { MainContent } from "@/components/layout/main-content";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { useStopScrollInertiaOnTap } from "@/lib/hooks/use-stop-scroll-inertia-on-tap";
@@ -66,6 +67,7 @@ export default function RootLayout({
 
             {/* Fullscreen player - modal overlay */}
             <FullscreenPlayer />
+            <LidarrRemovalDialogHost />
           </div>
         )}
       </SetupGuard>

@@ -10,6 +10,7 @@ pub mod bliss;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod lidarr;
 pub mod oidc;
 pub mod password;
 pub mod push;

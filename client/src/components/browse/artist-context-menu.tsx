@@ -61,6 +61,7 @@ export function ArtistContextMenu({
         handleRemoveDownload,
       }}
       state={{ isStarred, isDownloaded }}
+      artist={{ id: artist.id, name: artist.name }}
     />
   );
 
@@ -158,6 +159,7 @@ export function ArtistDropdownMenu({
         handleRemoveDownload,
       }}
       state={{ isStarred, isDownloaded }}
+      artist={{ id: artist.id, name: artist.name }}
     />
   );
 

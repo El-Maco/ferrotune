@@ -23,7 +23,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -37,6 +39,7 @@ import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.ferrotune.core.actions.CollectionMenuSheet
 import com.ferrotune.core.actions.CollectionMenuState
+import com.ferrotune.core.actions.LidarrViewModel
 import com.ferrotune.core.actions.LocalMediaActions
 import com.ferrotune.core.actions.NowPlaying
 import com.ferrotune.core.actions.SongActionsViewModel
@@ -101,6 +104,7 @@ enum class SearchTab(val label: String) {
     ALBUMS("Albums"),
     SONGS("Songs"),
     GENRES("Genres"),
+    LIDARR("Lidarr"),
 }
 
 data class SearchUiState(
@@ -207,6 +211,24 @@ fun SearchScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val overview by viewModel.overview.collectAsStateWithLifecycle()
+    val lidarrViewModel: LidarrViewModel = hiltViewModel()
+    val lidarrStatus by lidarrViewModel.status.collectAsStateWithLifecycle()
+    val lidarrSearchViewModel: LidarrSearchViewModel = hiltViewModel()
+    val lidarrSearchState by lidarrSearchViewModel.state.collectAsStateWithLifecycle()
+    val lidarrAvailable = lidarrStatus?.available == true
+    val visibleTabs = remember(lidarrAvailable) {
+        SearchTab.entries.filter { it != SearchTab.LIDARR || lidarrAvailable }
+    }
+    LaunchedEffect(lidarrAvailable) {
+        if (!lidarrAvailable && state.tab == SearchTab.LIDARR) {
+            viewModel.selectTab(SearchTab.ALL)
+        }
+    }
+    LaunchedEffect(state.query, state.tab) {
+        if (state.tab == SearchTab.LIDARR) {
+            lidarrSearchViewModel.onQueryChanged(state.query)
+        }
+    }
     val actionsViewModel: SongActionsViewModel = hiltViewModel()
     val selectingAll by actionsViewModel.selectingAll.collectAsStateWithLifecycle()
     val selection = rememberSongSelectionState()
@@ -260,9 +282,9 @@ fun SearchScreen(
                     )
                     if (state.query.isNotBlank()) {
                         PillTabRow(
-                            tabs = SearchTab.entries.map { tab -> PillTab(tab.label, loaded.countFor(tab)) },
-                            selectedIndex = state.tab.ordinal,
-                            onSelect = { viewModel.selectTab(SearchTab.entries[it]) },
+                            tabs = visibleTabs.map { tab -> PillTab(tab.label, loaded.countFor(tab)) },
+                            selectedIndex = visibleTabs.indexOf(state.tab).coerceAtLeast(0),
+                            onSelect = { viewModel.selectTab(visibleTabs[it]) },
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
                     }
@@ -341,12 +363,23 @@ fun SearchScreen(
                         genreRows(genres, columns)
                     }
                 }
+
+                state.tab == SearchTab.LIDARR -> lidarrSearchItems(
+                    state = lidarrSearchState,
+                    viewModel = lidarrSearchViewModel,
+                )
             }
         }
     }
 
     SongMenuSheet(state = songMenu, onStartSelection = { selection.select(it.id) })
     CollectionMenuSheet(state = collectionMenu)
+    LidarrArtistSheet(
+        detail = lidarrSearchState.artistDetail,
+        loading = lidarrSearchState.artistDetailLoading,
+        onDismiss = lidarrSearchViewModel::closeArtist,
+        viewModel = lidarrSearchViewModel,
+    )
 }
 
 private fun SearchOverview.Loaded?.countFor(tab: SearchTab): Long? {
@@ -357,6 +390,7 @@ private fun SearchOverview.Loaded?.countFor(tab: SearchTab): Long? {
         SearchTab.ALBUMS -> content.albumTotal ?: content.album.size.toLong()
         SearchTab.SONGS -> content.songTotal ?: content.song.size.toLong()
         SearchTab.GENRES -> genres.size.toLong()
+        SearchTab.LIDARR -> null
     }
 }
 

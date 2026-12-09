@@ -52,6 +52,8 @@ import { getPlaylistDetailsHref } from "@/lib/utils/source-links";
 import type { PlaylistBrowseItem } from "@/lib/api/generated/PlaylistBrowseItem";
 import { GenreCard } from "@/components/browse/genre-card";
 import { CoverImage } from "@/components/shared/cover-image";
+import { LidarrSearchTab } from "@/components/lidarr/lidarr-search-tab";
+import { useLidarrStatus } from "@/lib/hooks/use-lidarr";
 import {
   AdvancedFilterDialog,
   ActiveFilterBadges,
@@ -109,6 +111,7 @@ export function SearchPageContent() {
   // Song results show the Library Songs columns, in relevance order
   const columnVisibility = useAtomValue(columnVisibilityAtom);
   const isOfflineMode = useAtomValue(isOfflineModeAtom);
+  const { available: lidarrAvailable } = useLidarrStatus();
   const searchHistory = useAtomValue(searchHistoryAtom);
   const addSearchHistory = useSetAtom(addSearchHistoryAtom);
   const clearSearchHistory = useSetAtom(clearSearchHistoryAtom);
@@ -122,7 +125,7 @@ export function SearchPageContent() {
 
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const [activeTab, setActiveTab] = useState<
-    "all" | "artists" | "albums" | "songs" | "genres" | "playlists"
+    "all" | "artists" | "albums" | "songs" | "genres" | "playlists" | "lidarr"
   >("all");
   const debouncedQuery = useDebounce(query, 300);
 
@@ -475,9 +478,9 @@ export function SearchPageContent() {
           <div className="py-20 text-center text-muted-foreground">
             Type at least 2 characters to search
           </div>
-        ) : isLoading ? (
+        ) : isLoading && !lidarrAvailable ? (
           <SearchSkeleton />
-        ) : !hasResults ? (
+        ) : !hasResults && !lidarrAvailable ? (
           <NoResults query={debouncedQuery} />
         ) : (
           <Tabs
@@ -504,198 +507,218 @@ export function SearchPageContent() {
               >
                 Playlists ({playlistItems.length})
               </TabsTrigger>
+              {lidarrAvailable && (
+                <TabsTrigger value="lidarr">Lidarr</TabsTrigger>
+              )}
             </TabsList>
 
-            <TabsContent value="all" className="space-y-8">
-              {/* Artists */}
-              {searchResults?.artist && searchResults.artist.length > 0 && (
-                <section>
-                  <OverviewHeading
-                    title="Artists"
-                    total={artistTotal}
-                    shown={searchResults.artist.length}
-                    onShowAll={() => setActiveTab("artists")}
-                  />
-                  <div className={OVERVIEW_GRID}>
-                    {searchResults.artist.map((artist) => (
+            {activeTab === "lidarr" ? (
+              <TabsContent value="lidarr">
+                <LidarrSearchTab query={debouncedQuery} />
+              </TabsContent>
+            ) : isLoading ? (
+              <SearchSkeleton />
+            ) : !hasResults ? (
+              <NoResults query={debouncedQuery} />
+            ) : (
+              <>
+                <TabsContent value="all" className="space-y-8">
+                  {/* Artists */}
+                  {searchResults?.artist && searchResults.artist.length > 0 && (
+                    <section>
+                      <OverviewHeading
+                        title="Artists"
+                        total={artistTotal}
+                        shown={searchResults.artist.length}
+                        onShowAll={() => setActiveTab("artists")}
+                      />
+                      <div className={OVERVIEW_GRID}>
+                        {searchResults.artist.map((artist) => (
+                          <ArtistCard
+                            key={artist.id}
+                            artist={artist}
+                            onPlay={() => handlePlayArtist(artist)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Albums */}
+                  {searchResults?.album && searchResults.album.length > 0 && (
+                    <section>
+                      <OverviewHeading
+                        title="Albums"
+                        total={albumTotal}
+                        shown={searchResults.album.length}
+                        onShowAll={() => setActiveTab("albums")}
+                      />
+                      <div className={OVERVIEW_GRID}>
+                        {searchResults.album.map((album) => (
+                          <AlbumCard
+                            key={album.id}
+                            album={album}
+                            onPlay={() => handlePlayAlbum(album)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Songs */}
+                  {searchResults?.song && searchResults.song.length > 0 && (
+                    <section>
+                      <OverviewHeading
+                        title="Songs"
+                        total={songTotal}
+                        shown={searchResults.song.length}
+                        onShowAll={() => setActiveTab("songs")}
+                      />
+                      <div className="divide-y divide-border/50">
+                        {searchResults.song.map((song, index) => (
+                          <SongRow
+                            key={song.id}
+                            song={song}
+                            index={columnVisibility.trackNumber ? index : undefined}
+                            {...songColumnProps(columnVisibility)}
+                            showCover
+                            inlineImagesRequested
+                            queueSongs={searchResults.song}
+                            queueSource={searchQueueSource}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Genres */}
+                  {genres.length > 0 && (
+                    <section>
+                      <OverviewHeading
+                        title="Genres"
+                        total={genres.length}
+                        shown={Math.min(genres.length, OVERVIEW_CARD_COUNT)}
+                        onShowAll={() => setActiveTab("genres")}
+                      />
+                      <div className={OVERVIEW_GRID}>
+                        {genres.slice(0, OVERVIEW_CARD_COUNT).map((genre) => (
+                          <GenreCard key={genre.value} genre={genre} />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Playlists */}
+                  {playlistItems.length > 0 && (
+                    <section>
+                      <OverviewHeading
+                        title="Playlists"
+                        total={playlistItems.length}
+                        shown={Math.min(
+                          playlistItems.length,
+                          OVERVIEW_CARD_COUNT,
+                        )}
+                        onShowAll={() => setActiveTab("playlists")}
+                      />
+                      <div className={OVERVIEW_GRID}>
+                        {playlistItems
+                          .slice(0, OVERVIEW_CARD_COUNT)
+                          .map((item) => (
+                            <PlaylistResultCard
+                              key={playlistItemKey(item)}
+                              item={item}
+                            />
+                          ))}
+                      </div>
+                    </section>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="artists">
+                  <VirtualizedGrid
+                    items={artistPages.items}
+                    totalCount={artistPages.totalCount}
+                    ensureRange={artistPages.ensureRange}
+                    renderItem={(artist) => (
                       <ArtistCard
-                        key={artist.id}
                         artist={artist}
                         onPlay={() => handlePlayArtist(artist)}
                       />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Albums */}
-              {searchResults?.album && searchResults.album.length > 0 && (
-                <section>
-                  <OverviewHeading
-                    title="Albums"
-                    total={albumTotal}
-                    shown={searchResults.album.length}
-                    onShowAll={() => setActiveTab("albums")}
+                    )}
+                    renderSkeleton={() => <ArtistCardSkeleton />}
+                    getItemKey={(artist) => artist.id}
+                    columns={RESULT_COLUMNS}
                   />
-                  <div className={OVERVIEW_GRID}>
-                    {searchResults.album.map((album) => (
+                </TabsContent>
+
+                <TabsContent value="albums">
+                  <VirtualizedGrid
+                    items={albumPages.items}
+                    totalCount={albumPages.totalCount}
+                    ensureRange={albumPages.ensureRange}
+                    renderItem={(album) => (
                       <AlbumCard
-                        key={album.id}
                         album={album}
                         onPlay={() => handlePlayAlbum(album)}
                       />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Songs */}
-              {searchResults?.song && searchResults.song.length > 0 && (
-                <section>
-                  <OverviewHeading
-                    title="Songs"
-                    total={songTotal}
-                    shown={searchResults.song.length}
-                    onShowAll={() => setActiveTab("songs")}
+                    )}
+                    renderSkeleton={() => <AlbumCardSkeleton />}
+                    getItemKey={(album) => album.id}
+                    columns={RESULT_COLUMNS}
                   />
-                  <div className="divide-y divide-border/50">
-                    {searchResults.song.map((song, index) => (
+                </TabsContent>
+
+                <TabsContent value="songs">
+                  <SongListHeader
+                    columnVisibility={columnVisibility}
+                    showCover
+                    className="static"
+                  />
+                  <VirtualizedList
+                    items={songPages.items}
+                    totalCount={songPages.totalCount}
+                    ensureRange={songPages.ensureRange}
+                    renderItem={(song, index) => (
                       <SongRow
-                        key={song.id}
                         song={song}
                         index={columnVisibility.trackNumber ? index : undefined}
                         {...songColumnProps(columnVisibility)}
                         showCover
                         inlineImagesRequested
-                        queueSongs={searchResults.song}
                         queueSource={searchQueueSource}
                       />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Genres */}
-              {genres.length > 0 && (
-                <section>
-                  <OverviewHeading
-                    title="Genres"
-                    total={genres.length}
-                    shown={Math.min(genres.length, OVERVIEW_CARD_COUNT)}
-                    onShowAll={() => setActiveTab("genres")}
-                  />
-                  <div className={OVERVIEW_GRID}>
-                    {genres.slice(0, OVERVIEW_CARD_COUNT).map((genre) => (
-                      <GenreCard key={genre.value} genre={genre} />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Playlists */}
-              {playlistItems.length > 0 && (
-                <section>
-                  <OverviewHeading
-                    title="Playlists"
-                    total={playlistItems.length}
-                    shown={Math.min(playlistItems.length, OVERVIEW_CARD_COUNT)}
-                    onShowAll={() => setActiveTab("playlists")}
-                  />
-                  <div className={OVERVIEW_GRID}>
-                    {playlistItems.slice(0, OVERVIEW_CARD_COUNT).map((item) => (
-                      <PlaylistResultCard
-                        key={playlistItemKey(item)}
-                        item={item}
+                    )}
+                    renderSkeleton={() => (
+                      <SongRowSkeleton
+                        showCover
+                        showIndex={columnVisibility.trackNumber}
                       />
-                    ))}
-                  </div>
-                </section>
-              )}
-            </TabsContent>
-
-            <TabsContent value="artists">
-              <VirtualizedGrid
-                items={artistPages.items}
-                totalCount={artistPages.totalCount}
-                ensureRange={artistPages.ensureRange}
-                renderItem={(artist) => (
-                  <ArtistCard
-                    artist={artist}
-                    onPlay={() => handlePlayArtist(artist)}
+                    )}
+                    getItemKey={(song) => song.id}
+                    estimateItemHeight={56}
                   />
-                )}
-                renderSkeleton={() => <ArtistCardSkeleton />}
-                getItemKey={(artist) => artist.id}
-                columns={RESULT_COLUMNS}
-              />
-            </TabsContent>
+                </TabsContent>
 
-            <TabsContent value="albums">
-              <VirtualizedGrid
-                items={albumPages.items}
-                totalCount={albumPages.totalCount}
-                ensureRange={albumPages.ensureRange}
-                renderItem={(album) => (
-                  <AlbumCard
-                    album={album}
-                    onPlay={() => handlePlayAlbum(album)}
+                <TabsContent value="genres">
+                  <VirtualizedGrid
+                    items={genres}
+                    renderItem={(genre) => <GenreCard genre={genre} />}
+                    getItemKey={(genre) => genre.value}
+                    estimateItemHeight={96}
+                    columns={RESULT_COLUMNS}
                   />
-                )}
-                renderSkeleton={() => <AlbumCardSkeleton />}
-                getItemKey={(album) => album.id}
-                columns={RESULT_COLUMNS}
-              />
-            </TabsContent>
+                </TabsContent>
 
-            <TabsContent value="songs">
-              <SongListHeader
-                columnVisibility={columnVisibility}
-                showCover
-                className="static"
-              />
-              <VirtualizedList
-                items={songPages.items}
-                totalCount={songPages.totalCount}
-                ensureRange={songPages.ensureRange}
-                renderItem={(song, index) => (
-                  <SongRow
-                    song={song}
-                    index={columnVisibility.trackNumber ? index : undefined}
-                    {...songColumnProps(columnVisibility)}
-                    showCover
-                    inlineImagesRequested
-                    queueSource={searchQueueSource}
+                <TabsContent value="playlists">
+                  <VirtualizedGrid
+                    items={playlistItems}
+                    renderItem={(item) => <PlaylistResultCard item={item} />}
+                    getItemKey={playlistItemKey}
+                    columns={RESULT_COLUMNS}
                   />
-                )}
-                renderSkeleton={() => (
-                  <SongRowSkeleton
-                    showCover
-                    showIndex={columnVisibility.trackNumber}
-                  />
-                )}
-                getItemKey={(song) => song.id}
-                estimateItemHeight={56}
-              />
-            </TabsContent>
-
-            <TabsContent value="genres">
-              <VirtualizedGrid
-                items={genres}
-                renderItem={(genre) => <GenreCard genre={genre} />}
-                getItemKey={(genre) => genre.value}
-                estimateItemHeight={96}
-                columns={RESULT_COLUMNS}
-              />
-            </TabsContent>
-
-            <TabsContent value="playlists">
-              <VirtualizedGrid
-                items={playlistItems}
-                renderItem={(item) => <PlaylistResultCard item={item} />}
-                getItemKey={playlistItemKey}
-                columns={RESULT_COLUMNS}
-              />
-            </TabsContent>
+                </TabsContent>
+              </>
+            )}
           </Tabs>
         )}
       </div>

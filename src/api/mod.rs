@@ -19,6 +19,7 @@ mod history_admin;
 mod home;
 pub mod inline_thumbnails;
 pub mod lastfm;
+mod lidarr;
 mod listening;
 mod lists;
 mod match_dictionary;
