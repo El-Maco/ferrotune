@@ -68,6 +68,8 @@ data class CastConnectionState(
 
 data class CastMediaStatus(
     val isPlaying: Boolean = false,
+    /** The receiver is waiting for data (counts as [isPlaying] too). */
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val songId: String? = null,
@@ -456,6 +458,7 @@ class CastManager @Inject constructor(
 
         _status.value = CastMediaStatus(
             isPlaying = isPlaying(status),
+            isBuffering = status?.playerState == MediaStatus.PLAYER_STATE_BUFFERING,
             positionMs = client?.approximateStreamPosition ?: 0L,
             durationMs = client?.streamDuration ?: 0L,
             songId = songId,

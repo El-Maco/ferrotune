@@ -16,6 +16,9 @@ class FakeCastSession : CastSessionPort {
 
     /** Every `loadQueue` call: the items and the start index. */
     val loads = mutableListOf<Pair<List<CastMediaItem>, Int>>()
+
+    /** The start position of the last `loadQueue` call. */
+    var lastLoadStartMs: Long? = null
     val appends = mutableListOf<List<CastMediaItem>>()
     val replacements = mutableListOf<Triple<List<CastMediaItem>, CastMediaItem, List<CastMediaItem>>>()
     val commands = mutableListOf<String>()
@@ -25,6 +28,7 @@ class FakeCastSession : CastSessionPort {
 
     override suspend fun loadQueue(items: List<CastMediaItem>, startIndex: Int, startTimeMs: Long, repeatMode: String): Boolean {
         loads += items to startIndex
+        lastLoadStartMs = startTimeMs
         receiverQueue = items
         return true
     }

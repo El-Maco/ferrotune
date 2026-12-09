@@ -379,6 +379,50 @@ class CastPlaybackHandoffTest {
     }
 
     @Test
+    fun `a receiver stuck buffering is asked for the stream again, then reloaded`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, positionMs = 60_000)
+            runCurrent()
+            val stuck = harness.cast.status.value.copy(isBuffering = true)
+            harness.cast.status.value = stuck
+            runCurrent()
+
+            advanceTimeBy(11_000)
+            assertTrue(harness.cast.commands.none { it.startsWith("seek") })
+            advanceTimeBy(1_001)
+            assertEquals(listOf("seek:60000"), harness.cast.commands)
+
+            // Still stuck: another seek, then a reload with fresh URLs.
+            harness.cast.status.value = stuck.copy(positionMs = 60_001)
+            runCurrent()
+            advanceTimeBy(12_001)
+            assertEquals(listOf("seek:60000", "seek:60001"), harness.cast.commands)
+            harness.cast.status.value = stuck.copy(positionMs = 60_002)
+            runCurrent()
+            advanceTimeBy(12_001)
+            assertEquals(2, harness.cast.loads.size)
+            assertEquals(60_002L, harness.cast.lastLoadStartMs)
+        }
+    }
+
+    @Test
+    fun `buffering that ends on its own is left alone`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, positionMs = 60_000)
+            runCurrent()
+            harness.cast.status.value = harness.cast.status.value.copy(isBuffering = true)
+            runCurrent()
+            advanceTimeBy(5_000)
+            harness.cast.playItem(10, positionMs = 60_000)
+            runCurrent()
+            advanceTimeBy(30_000)
+
+            assertTrue(harness.cast.commands.isEmpty())
+            assertEquals(1, harness.cast.loads.size)
+        }
+    }
+
+    @Test
     fun `a new queue started elsewhere is loaded on the receiver`() = runTest {
         casting { harness ->
             harness.queue.songIds = List(100) { "new$it" }

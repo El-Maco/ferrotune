@@ -16,6 +16,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -305,6 +306,10 @@ class CastPlaybackHandoff internal constructor(
          */
         private var catchUpPending = false
 
+        /** Waits out a buffering receiver; see [watchStall]. */
+        private var stallJob: Job? = null
+        private var stallRecoveries = 0
+
         /** The last status reported to the server, and when. */
         private var reported: CastMediaStatus? = null
         private var reportedAtMs = 0L
@@ -443,6 +448,7 @@ class CastPlaybackHandoff internal constructor(
 
         private suspend fun onStatus(status: CastMediaStatus) {
             reportPlays(listening.onStatus(status))
+            watchStall(status)
             if (status.songId == null) return
             lastStatus = status
             ensureOwned(status)
@@ -455,6 +461,43 @@ class CastPlaybackHandoff internal constructor(
                 launchQueueOp("token refresh") { syncReceiver("refresh media tokens") }
             } else {
                 extendIfNeeded()
+            }
+        }
+
+        /**
+         * The receiver never retries a stream whose connection dropped (a
+         * server restart, a network blip): it stays buffering forever. A seek
+         * to where it stands makes it request the stream again; if that keeps
+         * failing, the queue is reloaded with fresh URLs.
+         */
+        private fun watchStall(status: CastMediaStatus) {
+            if (!status.isBuffering || status.songId == null) {
+                stallJob?.cancel()
+                stallJob = null
+                if (status.isPlaying && !status.isBuffering) stallRecoveries = 0
+                return
+            }
+            if (stallJob?.isActive == true) return
+            val songId = status.songId
+            stallJob = scope.launch {
+                delay(STALL_MS)
+                val now = cast.status.value
+                if (!now.isBuffering || now.songId != songId) return@launch
+                stallRecoveries++
+                log(
+                    "warn",
+                    "cast_stall_recovery",
+                    "Receiver stuck buffering; requesting the stream again",
+                    mapOf("songId" to songId, "positionMs" to now.positionMs, "attempt" to stallRecoveries),
+                )
+                stallJob = null
+                if (stallRecoveries <= MAX_STALL_SEEKS) {
+                    cast.seek(now.positionMs)
+                } else {
+                    launchQueueOp("receiver stalled") {
+                        reloadFromServer("receiver stuck buffering", startPositionMs = now.positionMs)
+                    }
+                }
             }
         }
 
@@ -733,6 +776,12 @@ class CastPlaybackHandoff internal constructor(
 
         /** Each keep-alive wakes the radio; 240 s stays below Envoy's 5-minute idle timeout. */
         const val STREAM_KEEP_ALIVE_SECS = 240L
+
+        /** A receiver buffering this long without starting is treated as stuck. */
+        const val STALL_MS = 12_000L
+
+        /** Seeks tried on a stuck receiver before its queue is reloaded. */
+        const val MAX_STALL_SEEKS = 2
     }
 }
 
