@@ -249,7 +249,7 @@ fn test_diagnostics_pull_reaches_the_app_over_its_session_stream() {
 /// up-next songs as is. Editing its source list stores the list first, so
 /// moves far down the queue and playing up-next songs work like on any queue.
 #[test]
-fn test_lazy_library_queue_supports_up_next_and_edits() {
+fn test_live_library_queue_supports_up_next_and_edits() {
     if !fixtures_exist() {
         eprintln!("Skipping test: fixtures not found");
         return;
@@ -287,29 +287,8 @@ fn test_lazy_library_queue_supports_up_next_and_edits() {
         .expect("current song id")
         .to_string();
 
-    // Turn the eager queue into a lazy one directly, the way a large library
-    // queue is stored (no play_queue_entries rows).
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("test runtime");
-    runtime.block_on(async {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db_path.display()))
-            .await
-            .expect("test database connection");
-        sqlx::query("UPDATE play_queues SET is_lazy = 1, total_count = ? WHERE session_id = ?")
-            .bind(total as i64)
-            .bind(&session_id)
-            .execute(&pool)
-            .await
-            .expect("mark queue lazy");
-        sqlx::query("DELETE FROM play_queue_entries WHERE session_id = ?")
-            .bind(&session_id)
-            .execute(&pool)
-            .await
-            .expect("clear context entries");
-        pool.close().await;
-    });
+    // Library queues are live: nothing about the list is stored.
+    assert_eq!(stored_queue_rows(&server, &session_id), 0);
 
     let up_next_song_id = client
         .get(server.api_url("songs/random?size=1"))
@@ -609,4 +588,602 @@ fn test_large_list_sources_fill_whole_queues() {
         SONGS as usize,
         "toggling shuffle on reshuffles every song"
     );
+}
+
+/// Rows `play_queue_entries` holds for a session (a live queue has none).
+fn stored_queue_rows(server: &TestServer, session_id: &str) -> i64 {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db_path.display()))
+            .await
+            .expect("test database connection");
+        let (rows,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM play_queue_entries WHERE session_id = ?")
+                .bind(session_id)
+                .fetch_one(&pool)
+                .await
+                .expect("count queue rows");
+        pool.close().await;
+        rows
+    })
+}
+
+/// A JSON client for one test server's admin user.
+struct Api<'a> {
+    server: &'a TestServer,
+    client: reqwest::blocking::Client,
+}
+
+impl<'a> Api<'a> {
+    fn new(server: &'a TestServer) -> Self {
+        Self {
+            server,
+            client: reqwest::blocking::Client::new(),
+        }
+    }
+
+    fn send(&self, request: reqwest::blocking::RequestBuilder, what: &str) -> Value {
+        let response = request
+            .basic_auth(&self.server.admin_user, Some(&self.server.admin_password))
+            .send()
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        let status = response.status();
+        let body = response.text().unwrap_or_default();
+        assert!(status.is_success(), "{what}: {status} {body}");
+        serde_json::from_str(&body).unwrap_or(Value::Null)
+    }
+
+    fn get(&self, path: &str) -> Value {
+        self.send(self.client.get(self.server.api_url(path)), path)
+    }
+
+    fn post(&self, path: &str, body: Value) -> Value {
+        self.send(
+            self.client.post(self.server.api_url(path)).json(&body),
+            path,
+        )
+    }
+
+    fn put(&self, path: &str, body: Value) -> Value {
+        self.send(self.client.put(self.server.api_url(path)).json(&body), path)
+    }
+
+    fn delete(&self, path: &str, body: Value) -> Value {
+        self.send(
+            self.client.delete(self.server.api_url(path)).json(&body),
+            path,
+        )
+    }
+
+    fn session(&self, client_id: &str) -> String {
+        let session = self.post(
+            "sessions",
+            json!({ "clientName": "live-queue-test", "clientId": client_id }),
+        );
+        session["id"].as_str().expect("session id").to_string()
+    }
+
+    /// Every song id in the library, by title.
+    fn library_song_ids(&self) -> Vec<String> {
+        let result =
+            self.get("search?query=*&songCount=500&albumCount=0&artistCount=0&songSort=name");
+        result["searchResult"]["song"]
+            .as_array()
+            .expect("library songs")
+            .iter()
+            .map(|song| song["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn create_playlist(&self, name: &str, song_ids: &[String]) -> String {
+        let entries: Vec<Value> = song_ids.iter().map(|id| json!({ "songId": id })).collect();
+        let created = self.post("playlists", json!({ "name": name, "entries": entries }));
+        created["playlistId"]
+            .as_str()
+            .expect("playlist id")
+            .to_string()
+    }
+
+    fn playlist_entry_ids(&self, playlist_id: &str) -> Vec<String> {
+        self.get(&format!("playlists/{playlist_id}/songs?offset=0&count=500"))["entries"]
+            .as_array()
+            .expect("playlist entries")
+            .iter()
+            .map(|entry| entry["entryId"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The whole queue as song ids, and the current index.
+    fn queue(&self, session_id: &str) -> (Vec<String>, usize, Value) {
+        let queue = self.get(&format!("queue?sessionId={session_id}&offset=0&limit=200"));
+        let ids = queue["window"]["songs"]
+            .as_array()
+            .expect("queue songs")
+            .iter()
+            .map(|entry| entry["song"]["id"].as_str().unwrap().to_string())
+            .collect();
+        let current = queue["currentIndex"].as_u64().expect("current index") as usize;
+        (ids, current, queue)
+    }
+}
+
+/// A playlist queue reads the playlist live: edits to the playlist show up
+/// in the queue and the cursor stays on the playing entry.
+#[test]
+fn test_live_playlist_queue_follows_playlist_edits() {
+    if !fixtures_exist() {
+        eprintln!("Skipping test: fixtures not found");
+        return;
+    }
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+    let api = Api::new(&server);
+    let songs = api.library_song_ids();
+    assert!(songs.len() >= 7, "fixtures have enough songs");
+    let playlist_id = api.create_playlist("Live", &songs[..6]);
+    let session_id = api.session("live-playlist-owner");
+
+    let start = api.post(
+        "queue/start",
+        json!({
+            "sessionId": session_id,
+            "sourceType": "playlist",
+            "sourceId": playlist_id,
+            "startIndex": 2,
+            "startSongId": songs[2],
+        }),
+    );
+    assert_eq!(start["totalCount"], 6);
+    assert_eq!(start["currentIndex"], 2);
+    assert_eq!(stored_queue_rows(&server, &session_id), 0, "nothing stored");
+    let current_entry_id = start["window"]["songs"][2]["entryId"].clone();
+    assert!(current_entry_id.as_str().unwrap().starts_with("live-"));
+
+    // Move the last song to the top: the playing song moves down one.
+    let entries = api.playlist_entry_ids(&playlist_id);
+    api.post(
+        &format!("playlists/{playlist_id}/move-entry"),
+        json!({ "entryId": entries[5], "toPosition": 0 }),
+    );
+    let (queue, current, response) = api.queue(&session_id);
+    assert_eq!(
+        queue,
+        vec![
+            songs[5].clone(),
+            songs[0].clone(),
+            songs[1].clone(),
+            songs[2].clone(),
+            songs[3].clone(),
+            songs[4].clone()
+        ]
+    );
+    assert_eq!(current, 3, "the cursor follows the playing entry");
+    assert_eq!(response["window"]["songs"][3]["entryId"], current_entry_id);
+
+    // Remove the first two and add one at the end.
+    api.delete(
+        &format!("playlists/{playlist_id}/songs"),
+        json!({ "indexes": [0, 1] }),
+    );
+    api.post(
+        &format!("playlists/{playlist_id}/songs"),
+        json!({ "songIds": [songs[6]] }),
+    );
+    let (queue, current, _) = api.queue(&session_id);
+    assert_eq!(
+        queue,
+        vec![
+            songs[1].clone(),
+            songs[2].clone(),
+            songs[3].clone(),
+            songs[4].clone(),
+            songs[6].clone()
+        ]
+    );
+    assert_eq!(current, 1);
+
+    // Playback moves on by index, and the cursor keeps the new entry.
+    api.post(
+        "queue/position",
+        json!({
+            "sessionId": session_id,
+            "clientId": "live-playlist-owner",
+            "currentIndex": 2,
+            "positionMs": 0,
+        }),
+    );
+    let (_, current, response) = api.queue(&session_id);
+    assert_eq!(current, 2);
+    assert_eq!(response["window"]["songs"][2]["song"]["id"], songs[3]);
+}
+
+/// Disabled songs are left out of a live list, so counts, pages and the
+/// start song agree.
+#[test]
+fn test_live_queue_leaves_out_disabled_songs() {
+    if !fixtures_exist() {
+        eprintln!("Skipping test: fixtures not found");
+        return;
+    }
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+    let api = Api::new(&server);
+    let songs = api.library_song_ids();
+    api.put(
+        &format!("songs/{}/disabled", songs[1]),
+        json!({ "disabled": true }),
+    );
+    let session_id = api.session("live-disabled-owner");
+
+    // The client counted the disabled row, so index 3 is songs[3].
+    let start = api.post(
+        "queue/start",
+        json!({
+            "sessionId": session_id,
+            "sourceType": "library",
+            "startIndex": 3,
+            "startSongId": songs[3],
+            "sort": { "field": "name", "direction": "asc" },
+        }),
+    );
+    assert_eq!(start["totalCount"], songs.len() - 1);
+    assert_eq!(start["currentIndex"], 2);
+    let (queue, current, _) = api.queue(&session_id);
+    assert_eq!(queue[current], songs[3]);
+    assert!(!queue.contains(&songs[1]));
+}
+
+/// A live shuffle plays every song once, starting from the chosen one, and
+/// turning it off returns to the list order at the same song.
+#[test]
+fn test_live_shuffle_covers_every_song_once() {
+    if !fixtures_exist() {
+        eprintln!("Skipping test: fixtures not found");
+        return;
+    }
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+    let api = Api::new(&server);
+    let songs = api.library_song_ids();
+    let playlist_id = api.create_playlist("Shuffled", &songs);
+    let session_id = api.session("live-shuffle-owner");
+
+    let start = api.post(
+        "queue/start",
+        json!({
+            "sessionId": session_id,
+            "sourceType": "playlist",
+            "sourceId": playlist_id,
+            "startIndex": 4,
+            "startSongId": songs[4],
+            "shuffle": true,
+        }),
+    );
+    assert_eq!(start["isShuffled"], true);
+    assert_eq!(start["currentIndex"], 0);
+    let (queue, _, _) = api.queue(&session_id);
+    assert_eq!(
+        queue[0], songs[4],
+        "the shuffle starts from the chosen song"
+    );
+    let mut sorted = queue.clone();
+    sorted.sort();
+    let mut expected = songs.clone();
+    expected.sort();
+    assert_eq!(sorted, expected, "every song once");
+    assert_eq!(stored_queue_rows(&server, &session_id), 0);
+
+    // Move on two songs, then turn shuffle off: same song, list order.
+    api.post(
+        "queue/position",
+        json!({
+            "sessionId": session_id,
+            "clientId": "live-shuffle-owner",
+            "currentIndex": 2,
+            "positionMs": 0,
+        }),
+    );
+    let playing = queue[2].clone();
+    let off = api.post(
+        "queue/shuffle",
+        json!({ "sessionId": session_id, "enabled": false }),
+    );
+    let (queue_off, current, _) = api.queue(&session_id);
+    assert_eq!(queue_off, songs);
+    assert_eq!(off["newIndex"], current);
+    assert_eq!(queue_off[current], playing);
+
+    // And back on: the playing song starts the new shuffle.
+    api.post(
+        "queue/shuffle",
+        json!({ "sessionId": session_id, "enabled": true }),
+    );
+    let (queue_on, current, _) = api.queue(&session_id);
+    assert_eq!(current, 0);
+    assert_eq!(queue_on[0], playing);
+}
+
+/// Editing the list part of a live queue stores it first; adding a whole
+/// playlist to up next stores a snapshot of its songs.
+#[test]
+fn test_live_queue_edits_store_the_list() {
+    if !fixtures_exist() {
+        eprintln!("Skipping test: fixtures not found");
+        return;
+    }
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+    let api = Api::new(&server);
+    let songs = api.library_song_ids();
+    let playlist_id = api.create_playlist("Edited", &songs[..5]);
+    let other_playlist = api.create_playlist("Up next", &songs[5..7]);
+    let session_id = api.session("live-edit-owner");
+    api.post(
+        "queue/start",
+        json!({
+            "sessionId": session_id,
+            "sourceType": "playlist",
+            "sourceId": playlist_id,
+            "startIndex": 0,
+        }),
+    );
+
+    let added = api.post(
+        "queue/add",
+        json!({
+            "sessionId": session_id,
+            "sources": [{ "sourceType": "playlist", "sourceId": other_playlist }],
+            "position": "end",
+        }),
+    );
+    assert_eq!(added["upNextCount"], 2);
+    assert_eq!(
+        stored_queue_rows(&server, &session_id),
+        0,
+        "up next isn't the list"
+    );
+
+    // Display: S0 | U5 U6 | S1 S2 S3 S4. Move S4 up below S1.
+    api.post(
+        "queue/move",
+        json!({ "sessionId": session_id, "fromPosition": 6, "toPosition": 4 }),
+    );
+    assert_eq!(stored_queue_rows(&server, &session_id), 5);
+    let (queue, _, _) = api.queue(&session_id);
+    assert_eq!(
+        queue,
+        vec![
+            songs[0].clone(),
+            songs[5].clone(),
+            songs[6].clone(),
+            songs[1].clone(),
+            songs[4].clone(),
+            songs[2].clone(),
+            songs[3].clone()
+        ]
+    );
+}
+
+/// Times starting queues from a large playlist. Run with
+/// `FERROTUNE_TEST_BINARY=target/release/ferrotune cargo test --test custom_tests bench_large_playlist_queue_start -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_large_playlist_queue_start() {
+    if !fixtures_exist() {
+        return;
+    }
+    let server = TestServer::new().expect("Failed to start test server");
+    server.scan_library().expect("Initial scan failed");
+    const SONGS: i64 = 20_000;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db_path.display()))
+            .await
+            .unwrap();
+        let (user_id,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = ?")
+            .bind(&server.admin_user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let (template,): (String,) = sqlx::query_as("SELECT id FROM songs LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ? / 10 - 1) \
+             INSERT INTO albums (id, name, artist_id, song_count) \
+             SELECT 'bench-album-' || i, 'Bench Album ' || i, artist_id, 10 FROM n, songs WHERE songs.id = ?",
+        )
+        .bind(SONGS)
+        .bind(&template)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ? - 1) \
+             INSERT INTO songs (id, title, album_id, artist_id, music_folder_id, track_number, duration, file_path, file_size, file_format) \
+             SELECT 'bench-' || i, 'Bench ' || i, 'bench-album-' || (i / 10), artist_id, music_folder_id, i % 10 + 1, duration, 'bench/' || i || '.mp3', file_size, file_format \
+             FROM n, songs WHERE songs.id = ?",
+        )
+        .bind(SONGS)
+        .bind(&template)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlists (id, name, owner_id, song_count) VALUES ('bench-pl', 'Bench', ?, ?)",
+        )
+        .bind(user_id)
+        .bind(SONGS)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlist_songs (playlist_id, song_id, position, entry_id) \
+             SELECT 'bench-pl', id, CAST(substr(id, 7) AS INTEGER), 'e-' || id FROM songs WHERE id LIKE 'bench-%'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO scrobbles (user_id, song_id, played_at, submission, play_count) \
+             SELECT ?, id, datetime('now', '-200 days'), 1, 3 FROM songs WHERE id LIKE 'bench-%'",
+        )
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlists (id, name, owner_id, song_count) VALUES ('bench-pl-5k', 'Bench 5k', ?, 5000)",
+        )
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlist_songs (playlist_id, song_id, position, entry_id) \
+             SELECT 'bench-pl-5k', song_id, position, 'e5k-' || position FROM playlist_songs \
+             WHERE playlist_id = 'bench-pl' AND position < 5000",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("ANALYZE").execute(&pool).await.unwrap();
+        pool.close().await;
+    });
+
+    // Restart so every connection reads the fresh planner statistics, like a
+    // real server does at startup.
+    let mut server = server;
+    server.stop();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut command = std::process::Command::new(std::env::var("FERROTUNE_TEST_BINARY").unwrap());
+    server.prepare_command(&mut command);
+    let mut child = command
+        .args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let base = format!("http://127.0.0.1:{port}/api/");
+    let url = |path: &str| format!("{base}{path}");
+    for _ in 0..100 {
+        if reqwest::blocking::get(url("ping")).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    let client = reqwest::blocking::Client::new();
+    let session: Value = client
+        .post(url("sessions"))
+        .basic_auth(&server.admin_user, Some(&server.admin_password))
+        .json(&json!({ "clientName": "bench", "clientId": "bench" }))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let time = |label: &str, body: Value| {
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let response = client
+                .post(url("queue/start"))
+                .basic_auth(&server.admin_user, Some(&server.admin_password))
+                .json(&body)
+                .send()
+                .unwrap();
+            assert!(
+                response.status().is_success(),
+                "{label}: {}",
+                response.status()
+            );
+            let _: Value = response.json().unwrap();
+            eprintln!("{label}: {:?}", started.elapsed());
+        }
+    };
+    let get = |label: &str, path: &str| {
+        let started = std::time::Instant::now();
+        let response = client
+            .get(url(path))
+            .basic_auth(&server.admin_user, Some(&server.admin_password))
+            .send()
+            .unwrap();
+        assert!(response.status().is_success());
+        let _: Value = response.json().unwrap();
+        eprintln!("{label}: {:?}", started.elapsed());
+    };
+    get(
+        "playlist first page",
+        "playlists/bench-pl/songs?size=100&offset=0",
+    );
+    get(
+        "library first page",
+        "search?query=*&songCount=100&songOffset=0&albumCount=0&artistCount=0",
+    );
+
+    time(
+        "playlist",
+        json!({"sessionId": session_id, "sourceType": "playlist", "sourceId": "bench-pl", "startIndex": 0}),
+    );
+    time(
+        "playlist shuffle",
+        json!({"sessionId": session_id, "sourceType": "playlist", "sourceId": "bench-pl", "startIndex": 0, "shuffle": true}),
+    );
+    time(
+        "playlist sorted by title",
+        json!({"sessionId": session_id, "sourceType": "playlist", "sourceId": "bench-pl", "startIndex": 0, "sort": {"field": "title", "direction": "asc"}}),
+    );
+    time(
+        "library",
+        json!({"sessionId": session_id, "sourceType": "library", "startIndex": 0}),
+    );
+    get(
+        "queue page 10000",
+        &format!("queue?sessionId={session_id}&offset=10000&limit=100"),
+    );
+    time(
+        "playlist shuffle (for the windows below)",
+        json!({"sessionId": session_id, "sourceType": "playlist", "sourceId": "bench-pl", "startIndex": 0, "shuffle": true}),
+    );
+    get(
+        "shuffled queue page 10000",
+        &format!("queue?sessionId={session_id}&offset=10000&limit=100"),
+    );
+    time(
+        "playlist (for up next below)",
+        json!({"sessionId": session_id, "sourceType": "playlist", "sourceId": "bench-pl", "startIndex": 0}),
+    );
+    let started = std::time::Instant::now();
+    let response = client
+        .post(url("queue/add"))
+        .basic_auth(&server.admin_user, Some(&server.admin_password))
+        .json(&json!({"sessionId": session_id, "sources": [{"sourceType": "playlist", "sourceId": "bench-pl-5k"}], "position": "end"}))
+        .send()
+        .unwrap();
+    assert!(
+        response.status().is_success(),
+        "{}",
+        response.text().unwrap()
+    );
+    eprintln!(
+        "add a 5000-song playlist to up next: {:?}",
+        started.elapsed()
+    );
+    get(
+        "window with up next",
+        &format!("queue/current-window?sessionId={session_id}&radius=50"),
+    );
+    let _ = child.kill();
+    let _ = child.wait();
 }

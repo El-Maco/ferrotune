@@ -264,7 +264,7 @@ fn append_extra_join_with_user_binds(
     sql.push_str(remaining);
 }
 
-async fn search_songs_unified(
+async fn search_songs_unified<T: sea_orm::FromQueryResult>(
     database: &Database,
     user_id: i64,
     ts_query: Option<&str>,
@@ -272,7 +272,7 @@ async fn search_songs_unified(
     filter_conds: &SongFilterConditions,
     song_order: &str,
     limit_offset: Option<(i64, i64)>,
-) -> crate::error::Result<Vec<crate::db::models::Song>> {
+) -> crate::error::Result<Vec<T>> {
     let pg = is_postgres(database);
     let mut sql = String::new();
     let mut binds: Vec<Value> = Vec::new();
@@ -401,8 +401,7 @@ async fn search_songs_unified(
         push_bind(&mut sql, &mut binds, offset, pg);
     }
 
-    let songs = query_all_for_backend::<crate::db::models::Song>(database, &sql, binds).await?;
-    Ok(songs)
+    Ok(query_all_for_backend::<T>(database, &sql, binds).await?)
 }
 
 async fn count_songs_unified(
@@ -495,7 +494,7 @@ async fn count_songs_unified(
 }
 
 /// Search parameters shared by both native API search3 and Ferrotune search endpoints.
-#[derive(Deserialize, Serialize, TS)]
+#[derive(Clone, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../client/src/lib/api/generated/")]
 pub struct SearchParams {
@@ -1033,14 +1032,11 @@ pub fn build_album_filter_conditions(params: &SearchParams) -> Vec<String> {
 /// This is a reusable function for materializing search-based queues.
 ///
 /// If `query` is empty or "*", returns all songs matching the filters.
-/// `offset` and `limit` enable server-side pagination for lazy queues.
 pub async fn search_songs_for_queue(
     database: &Database,
     user_id: i64,
     query: &str,
     params: &SearchParams,
-    offset: Option<usize>,
-    limit: Option<usize>,
 ) -> crate::error::Result<Vec<crate::db::models::Song>> {
     let trimmed_query = query.trim_matches('"');
     let is_wildcard_input = trimmed_query.is_empty() || trimmed_query == "*";
@@ -1090,13 +1086,7 @@ pub async fn search_songs_for_queue(
         return Ok(vec![]);
     }
 
-    // Apply server-side pagination for lazy queues when offset/limit are given.
-    let limit_offset = match (offset, limit) {
-        (Some(off), Some(lim)) => Some((lim as i64, off as i64)),
-        _ => None,
-    };
-
-    let songs = search_songs_unified(
+    let songs = search_songs_unified::<crate::db::models::Song>(
         database,
         user_id,
         if is_wildcard {
@@ -1111,15 +1101,13 @@ pub async fn search_songs_for_queue(
         },
         &filter_conds,
         &song_order,
-        limit_offset,
+        None,
     )
     .await?;
 
     // Fuzzy supplements keep search-based queues consistent with the search endpoint.
-    // Only apply when not paginating, otherwise the skip/take would slice an
-    // incomplete result set.
     let default_limit = params.song_count.map(|c| c as i64).unwrap_or(50);
-    let songs = if offset.is_none() && !is_wildcard && (songs.len() as i64) < default_limit {
+    let songs = if !is_wildcard && (songs.len() as i64) < default_limit {
         match fuzzy_supplement_songs(database, user_id, trimmed_query, &songs, default_limit).await
         {
             Ok(supplemented) => supplemented,
@@ -1132,50 +1120,126 @@ pub async fn search_songs_for_queue(
     Ok(songs)
 }
 
-/// Count songs matching the same criteria used by `search_songs_for_queue`.
-/// Used by lazy queues to avoid full materialization just to get a total count.
-pub async fn count_songs_for_queue(
+/// A song search as a live queue runs it (see `api::queue_live`): the same
+/// query, filters and order as `search_songs_for_queue`, without songs the
+/// user disabled.
+struct LiveSongSearch {
+    ts_query: Option<String>,
+    fts_query: Option<String>,
+    filter_conds: SongFilterConditions,
+    song_order: String,
+}
+
+impl LiveSongSearch {
+    /// `None` when the query can't match anything.
+    fn new(
+        database: &Database,
+        user_id: i64,
+        query: &str,
+        params: &SearchParams,
+    ) -> crate::error::Result<Option<Self>> {
+        let trimmed_query = query.trim_matches('"');
+        let is_wildcard_input = trimmed_query.is_empty() || trimmed_query == "*";
+        let fts_query = (!is_wildcard_input)
+            .then(|| build_fts_query(trimmed_query))
+            .flatten();
+        if !is_wildcard_input && fts_query.is_none() {
+            return Ok(None);
+        }
+        let is_wildcard = fts_query.is_none();
+        let pg = is_postgres(database);
+        if pg
+            && matches!(
+                params.song_sort.as_deref(),
+                Some("recommended" | "relevance")
+            )
+        {
+            return Err(crate::error::Error::InvalidRequest(
+                "recommended and relevance song sorting are not supported on PostgreSQL"
+                    .to_string(),
+            ));
+        }
+        let song_order = if pg && !is_wildcard && params.song_sort.is_none() {
+            "s.title COLLATE NOCASE ASC, s.id ASC".to_string()
+        } else {
+            format!(
+                "{}, s.id ASC",
+                get_song_order_clause_for_search(
+                    database.sea_backend(),
+                    params.song_sort.as_ref(),
+                    params.song_sort_dir.as_ref(),
+                    !is_wildcard,
+                )
+            )
+        };
+        let mut filter_conds = build_song_filter_conditions(params, user_id);
+        filter_conds.conditions.push(format!(
+            "NOT EXISTS (SELECT 1 FROM disabled_songs ds \
+             WHERE ds.song_id = s.id AND ds.user_id = {user_id})"
+        ));
+        Ok(Some(Self {
+            ts_query: (!is_wildcard)
+                .then(|| build_postgres_tsquery(trimmed_query))
+                .flatten(),
+            fts_query,
+            filter_conds,
+            song_order,
+        }))
+    }
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct SongIdRow {
+    id: String,
+}
+
+/// Song ids of a live song-search queue, `limit` from `offset` (all when
+/// `limit` is `None`).
+pub async fn live_search_song_ids(
+    database: &Database,
+    user_id: i64,
+    query: &str,
+    params: &SearchParams,
+    offset: usize,
+    limit: Option<usize>,
+) -> crate::error::Result<Vec<String>> {
+    let Some(search) = LiveSongSearch::new(database, user_id, query, params)? else {
+        return Ok(vec![]);
+    };
+    let rows: Vec<SongIdRow> = search_songs_unified(
+        database,
+        user_id,
+        search.ts_query.as_deref(),
+        search.fts_query.as_deref(),
+        &search.filter_conds,
+        &search.song_order,
+        limit.map(|limit| (limit as i64, offset as i64)),
+    )
+    .await?;
+    let rows = if limit.is_none() && offset > 0 {
+        rows.into_iter().skip(offset).collect()
+    } else {
+        rows
+    };
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
+/// Number of songs in a live song-search queue.
+pub async fn count_live_search_songs(
     database: &Database,
     user_id: i64,
     query: &str,
     params: &SearchParams,
 ) -> crate::error::Result<i64> {
-    let trimmed_query = query.trim_matches('"');
-    let is_wildcard_input = trimmed_query.is_empty() || trimmed_query == "*";
-
-    let fts_query = if !is_wildcard_input {
-        build_fts_query(trimmed_query)
-    } else {
-        None
-    };
-    let postgres_ts_query = if !is_wildcard_input {
-        build_postgres_tsquery(trimmed_query)
-    } else {
-        None
-    };
-
-    let is_wildcard = is_wildcard_input || fts_query.is_none();
-
-    if !is_wildcard_input && fts_query.is_none() {
+    let Some(search) = LiveSongSearch::new(database, user_id, query, params)? else {
         return Ok(0);
-    }
-
-    let filter_conds = build_song_filter_conditions(params, user_id);
-
+    };
     count_songs_unified(
         database,
         user_id,
-        if is_wildcard {
-            None
-        } else {
-            postgres_ts_query.as_deref()
-        },
-        if is_wildcard {
-            None
-        } else {
-            fts_query.as_deref()
-        },
-        &filter_conds,
+        search.ts_query.as_deref(),
+        search.fts_query.as_deref(),
+        &search.filter_conds,
     )
     .await
 }
@@ -1647,7 +1711,7 @@ pub async fn search_songs(
     };
 
     let (songs, total) = if is_wildcard {
-        let songs = search_songs_unified(
+        let songs = search_songs_unified::<crate::db::models::Song>(
             database,
             user_id,
             None,
@@ -1660,7 +1724,7 @@ pub async fn search_songs(
         let count = count_songs_unified(database, user_id, None, None, &filter_conds).await?;
         (songs, Some(count))
     } else if pg {
-        let songs = search_songs_unified(
+        let songs = search_songs_unified::<crate::db::models::Song>(
             database,
             user_id,
             postgres_ts_query.as_deref(),
@@ -1680,7 +1744,7 @@ pub async fn search_songs(
         .await?;
         (songs, Some(count))
     } else if let Some(ref fts_q) = fts_query {
-        let songs = search_songs_unified(
+        let songs = search_songs_unified::<crate::db::models::Song>(
             database,
             user_id,
             None,

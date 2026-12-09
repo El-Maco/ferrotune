@@ -859,31 +859,6 @@ impl ForgottenFavoritesSettings {
         .await?;
         Ok(value.as_ref().map(Self::from_value).unwrap_or_default())
     }
-
-    /// Settings for a stored queue: the snapshot taken when the queue started
-    /// (see [`Self::snapshot_into`]), else the user's current settings.
-    pub async fn for_queue(
-        database: &crate::db::Database,
-        user_id: i64,
-        filters: Option<&serde_json::Value>,
-    ) -> crate::error::Result<Self> {
-        match filters.and_then(|f| f.get("forgottenFavorites")) {
-            Some(snapshot) => Ok(Self::from_value(snapshot)),
-            None => Self::for_user(database, user_id).await,
-        }
-    }
-
-    /// Stores these settings in queue filters, so a lazy queue keeps its
-    /// songs when the user changes the setting later.
-    pub fn snapshot_into(&self, filters: &mut Option<serde_json::Value>) {
-        let value = serde_json::to_value(self).expect("settings serialize");
-        match filters {
-            Some(serde_json::Value::Object(map)) => {
-                map.insert("forgottenFavorites".to_string(), value);
-            }
-            _ => *filters = Some(serde_json::json!({ "forgottenFavorites": value })),
-        }
-    }
 }
 
 pub async fn get_forgotten_favorites_song_models(

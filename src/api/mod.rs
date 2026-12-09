@@ -32,6 +32,7 @@ mod preferences;
 mod push_devices;
 pub mod query;
 mod queue;
+mod queue_live;
 pub mod recycle_bin;
 mod routes;
 mod scan;
@@ -97,9 +98,7 @@ pub use preferences::{
     update_preferences as ferrotune_update_preferences, GetPreferenceResponse, PreferencesResponse,
     SetPreferenceRequest, UpdatePreferencesRequest,
 };
-pub use queue::{
-    get_lazy_queue_count, materialize_lazy_queue_page, start_queue, StartQueueRequest,
-};
+pub use queue::{queue_source_song_ids, start_queue, QueueSourceRequest, StartQueueRequest};
 pub use routes::ErrorResponse;
 pub use scrobbles::{
     check_import_duplicate, get_play_counts, import_scrobbles, import_with_timestamps,

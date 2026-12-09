@@ -1304,162 +1304,138 @@ pub async fn get_queue_song_ids_by_session(
     Ok(rows)
 }
 
+/// Rows per `INSERT` when storing queue rows: six bound values each, under
+/// SQLite's 32766 and Postgres' 65535 parameter limits.
+const QUEUE_ROW_BATCH: usize = 2000;
+
+/// Insert source rows `(song_id, source_entry_id)` at positions `0..`.
+async fn insert_queue_entry_rows<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    user_id: i64,
+    session_id: &str,
+    entries: &[(String, Option<String>)],
+) -> crate::error::Result<()> {
+    for (chunk_index, chunk) in entries.chunks(QUEUE_ROW_BATCH).enumerate() {
+        let base = chunk_index * QUEUE_ROW_BATCH;
+        let models: Vec<entity::play_queue_entries::ActiveModel> = chunk
+            .iter()
+            .enumerate()
+            .map(
+                |(i, (song_id, source_entry_id))| entity::play_queue_entries::ActiveModel {
+                    user_id: Set(user_id),
+                    song_id: Set(song_id.clone()),
+                    queue_position: Set((base + i) as i64),
+                    entry_id: Set(Uuid::new_v4().to_string()),
+                    source_entry_id: Set(source_entry_id.clone()),
+                    session_id: Set(session_id.to_string()),
+                },
+            )
+            .collect();
+        entity::play_queue_entries::Entity::insert_many(models)
+            .exec(conn)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn delete_session_queue<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    session_id: &str,
+) -> crate::error::Result<()> {
+    entity::play_queue_entries::Entity::delete_many()
+        .filter(entity::play_queue_entries::Column::SessionId.eq(session_id))
+        .exec(conn)
+        .await?;
+    entity::play_queue_up_next::Entity::delete_many()
+        .filter(entity::play_queue_up_next::Column::SessionId.eq(session_id))
+        .exec(conn)
+        .await?;
+    entity::play_queues::Entity::delete_many()
+        .filter(entity::play_queues::Column::SessionId.eq(session_id))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// How a new queue reads its source list.
+pub enum NewQueueSource<'a> {
+    /// Stored rows `(song_id, source_entry_id)` in source order.
+    Stored(&'a [(String, Option<String>)]),
+    /// A live list read on demand; the cursor follows `current_entry_key`
+    /// and a shuffle starts from `shuffle_anchor_key`.
+    Live {
+        current_entry_key: &'a str,
+        shuffle_anchor_key: Option<&'a str>,
+    },
+}
+
+/// Settings of a new queue.
+pub struct NewQueue<'a> {
+    pub source_type: &'a str,
+    pub source_id: Option<&'a str>,
+    pub source_name: Option<&'a str>,
+    pub current_index: i64,
+    pub is_shuffled: bool,
+    pub shuffle_seed: Option<i64>,
+    pub shuffle_indices_json: Option<&'a str>,
+    pub repeat_mode: &'a str,
+    pub filters_json: Option<&'a str>,
+    pub sort_json: Option<&'a str>,
+    pub changed_by: &'a str,
+}
+
 /// Create or replace the play queue for a session
-#[allow(clippy::too_many_arguments)]
 pub async fn create_queue_for_session(
     database: &Database,
     user_id: i64,
     session_id: &str,
-    source_type: &str,
-    source_id: Option<&str>,
-    source_name: Option<&str>,
-    song_ids: &[String],
-    source_entry_ids: Option<&[String]>,
-    current_index: i64,
-    is_shuffled: bool,
-    shuffle_seed: Option<i64>,
-    shuffle_indices_json: Option<&str>,
-    repeat_mode: &str,
-    filters_json: Option<&str>,
-    sort_json: Option<&str>,
-    changed_by: &str,
+    queue: NewQueue<'_>,
+    source: NewQueueSource<'_>,
 ) -> crate::error::Result<()> {
     let tx = database.conn().begin().await?;
-    let instance_id = Uuid::new_v4().to_string();
+    delete_session_queue(&tx, session_id).await?;
 
-    entity::play_queue_entries::Entity::delete_many()
-        .filter(entity::play_queue_entries::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-    entity::play_queue_up_next::Entity::delete_many()
-        .filter(entity::play_queue_up_next::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-    entity::play_queues::Entity::delete_many()
-        .filter(entity::play_queues::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-
-    const BATCH_SIZE: usize = 199;
-    for chunk_start in (0..song_ids.len()).step_by(BATCH_SIZE) {
-        let chunk_end = (chunk_start + BATCH_SIZE).min(song_ids.len());
-        let chunk = &song_ids[chunk_start..chunk_end];
-
-        let models: Vec<entity::play_queue_entries::ActiveModel> = chunk
-            .iter()
-            .enumerate()
-            .map(|(i, song_id)| {
-                let position = chunk_start + i;
-                let source_entry_id = source_entry_ids.and_then(|ids| ids.get(position)).cloned();
-                entity::play_queue_entries::ActiveModel {
-                    user_id: Set(user_id),
-                    song_id: Set(song_id.clone()),
-                    queue_position: Set(position as i64),
-                    entry_id: Set(Uuid::new_v4().to_string()),
-                    source_entry_id: Set(source_entry_id),
-                    session_id: Set(session_id.to_string()),
-                }
-            })
-            .collect();
-
-        entity::play_queue_entries::Entity::insert_many(models)
-            .exec(&tx)
-            .await?;
-    }
+    let (is_lazy, current_entry_key, shuffle_anchor_key) = match source {
+        NewQueueSource::Stored(entries) => {
+            insert_queue_entry_rows(&tx, user_id, session_id, entries).await?;
+            (false, None, None)
+        }
+        NewQueueSource::Live {
+            current_entry_key,
+            shuffle_anchor_key,
+        } => (
+            true,
+            Some(current_entry_key.to_string()),
+            shuffle_anchor_key.map(String::from),
+        ),
+    };
 
     let now = chrono::Utc::now().fixed_offset();
-    let queue = entity::play_queues::ActiveModel {
+    let model = entity::play_queues::ActiveModel {
         user_id: Set(user_id),
         session_id: Set(session_id.to_string()),
-        source_type: Set(source_type.to_string()),
-        source_id: Set(source_id.map(String::from)),
-        source_name: Set(source_name.map(String::from)),
-        current_index: Set(current_index),
+        source_type: Set(queue.source_type.to_string()),
+        source_id: Set(queue.source_id.map(String::from)),
+        source_name: Set(queue.source_name.map(String::from)),
+        current_index: Set(queue.current_index),
         position_ms: Set(0),
-        is_shuffled: Set(is_shuffled),
-        shuffle_seed: Set(shuffle_seed),
-        shuffle_indices_json: Set(shuffle_indices_json.map(String::from)),
-        repeat_mode: Set(repeat_mode.to_string()),
-        filters_json: Set(filters_json.map(String::from)),
-        sort_json: Set(sort_json.map(String::from)),
+        is_shuffled: Set(queue.is_shuffled),
+        shuffle_seed: Set(queue.shuffle_seed),
+        shuffle_indices_json: Set(queue.shuffle_indices_json.map(String::from)),
+        repeat_mode: Set(queue.repeat_mode.to_string()),
+        filters_json: Set(queue.filters_json.map(String::from)),
+        sort_json: Set(queue.sort_json.map(String::from)),
         created_at: Set(now),
         updated_at: Set(now),
-        changed_by: Set(changed_by.to_string()),
-        total_count: Set(Some(song_ids.len() as i64)),
-        is_lazy: Set(false),
-        song_ids_json: Set(None),
-        instance_id: Set(Some(instance_id)),
+        changed_by: Set(queue.changed_by.to_string()),
+        is_lazy: Set(is_lazy),
+        instance_id: Set(Some(Uuid::new_v4().to_string())),
         version: Set(1),
         source_api: Set(String::new()),
+        current_entry_key: Set(current_entry_key),
+        shuffle_anchor_key: Set(shuffle_anchor_key),
     };
-    queue.insert(&tx).await?;
-
-    tx.commit().await?;
-    Ok(())
-}
-
-/// Create a lazy queue for a session
-#[allow(clippy::too_many_arguments)]
-pub async fn create_lazy_queue_for_session(
-    database: &Database,
-    user_id: i64,
-    session_id: &str,
-    source_type: &str,
-    source_id: Option<&str>,
-    source_name: Option<&str>,
-    total_count: i64,
-    current_index: i64,
-    is_shuffled: bool,
-    shuffle_seed: Option<i64>,
-    shuffle_indices_json: Option<&str>,
-    repeat_mode: &str,
-    filters_json: Option<&str>,
-    sort_json: Option<&str>,
-    song_ids_json: Option<&str>,
-    changed_by: &str,
-) -> crate::error::Result<()> {
-    let tx = database.conn().begin().await?;
-    let instance_id = Uuid::new_v4().to_string();
-
-    entity::play_queue_entries::Entity::delete_many()
-        .filter(entity::play_queue_entries::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-    entity::play_queue_up_next::Entity::delete_many()
-        .filter(entity::play_queue_up_next::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-    entity::play_queues::Entity::delete_many()
-        .filter(entity::play_queues::Column::SessionId.eq(session_id))
-        .exec(&tx)
-        .await?;
-
-    let now = chrono::Utc::now().fixed_offset();
-    let queue = entity::play_queues::ActiveModel {
-        user_id: Set(user_id),
-        session_id: Set(session_id.to_string()),
-        source_type: Set(source_type.to_string()),
-        source_id: Set(source_id.map(String::from)),
-        source_name: Set(source_name.map(String::from)),
-        current_index: Set(current_index),
-        position_ms: Set(0),
-        is_shuffled: Set(is_shuffled),
-        shuffle_seed: Set(shuffle_seed),
-        shuffle_indices_json: Set(shuffle_indices_json.map(String::from)),
-        repeat_mode: Set(repeat_mode.to_string()),
-        filters_json: Set(filters_json.map(String::from)),
-        sort_json: Set(sort_json.map(String::from)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        changed_by: Set(changed_by.to_string()),
-        total_count: Set(Some(total_count)),
-        is_lazy: Set(true),
-        song_ids_json: Set(song_ids_json.map(String::from)),
-        instance_id: Set(Some(instance_id)),
-        version: Set(1),
-        source_api: Set(String::new()),
-    };
-    queue.insert(&tx).await?;
+    model.insert(&tx).await?;
 
     tx.commit().await?;
     Ok(())
@@ -1528,22 +1504,6 @@ pub async fn update_queue_shuffle_by_session(
         q = q.filter(Q::Version.eq(ver));
     }
     let result = q.exec(database.conn()).await?;
-    Ok(result.rows_affected > 0)
-}
-
-/// Update song_ids_json on a queue (used to eagerly materialize lazy queues)
-pub async fn update_queue_song_ids_by_session(
-    database: &Database,
-    session_id: &str,
-    song_ids_json: Option<&str>,
-) -> crate::error::Result<bool> {
-    use entity::play_queues::Column as Q;
-    let result = entity::play_queues::Entity::update_many()
-        .col_expr(Q::SongIdsJson, Expr::value(song_ids_json.map(String::from)))
-        .col_expr(Q::UpdatedAt, Expr::current_timestamp())
-        .filter(Q::SessionId.eq(session_id))
-        .exec(database.conn())
-        .await?;
     Ok(result.rows_affected > 0)
 }
 
@@ -1891,15 +1851,22 @@ pub async fn insert_up_next_entries(
         return Ok(());
     }
     let tx = database.conn().begin().await?;
-    for (entry_id, song_id, sequence) in rows {
-        let model = entity::play_queue_up_next::ActiveModel {
-            session_id: Set(session_id.to_string()),
-            entry_id: Set(entry_id.clone()),
-            user_id: Set(user_id),
-            song_id: Set(song_id.clone()),
-            sequence: Set(*sequence),
-        };
-        model.insert(&tx).await?;
+    for chunk in rows.chunks(QUEUE_ROW_BATCH) {
+        let models: Vec<entity::play_queue_up_next::ActiveModel> = chunk
+            .iter()
+            .map(
+                |(entry_id, song_id, sequence)| entity::play_queue_up_next::ActiveModel {
+                    session_id: Set(session_id.to_string()),
+                    entry_id: Set(entry_id.clone()),
+                    user_id: Set(user_id),
+                    song_id: Set(song_id.clone()),
+                    sequence: Set(*sequence),
+                },
+            )
+            .collect();
+        entity::play_queue_up_next::Entity::insert_many(models)
+            .exec(&tx)
+            .await?;
     }
     entity::play_queues::Entity::update_many()
         .col_expr(
@@ -1966,14 +1933,16 @@ pub async fn update_up_next_sequences(
     Ok(())
 }
 
-/// Store every song of a lazy queue as `play_queue_entries` rows (in source
-/// order) and mark the queue as materialized. Edits to the source list need
-/// stored rows; lazy queues only compute pages on demand.
-pub async fn materialize_lazy_queue_entries(
+/// Store a live queue's source list as `play_queue_entries` rows
+/// `(song_id, source_entry_id)` in source order, with the shuffle order of a
+/// shuffled queue, and make it an ordinary stored queue. Edits to the source
+/// list need stored rows.
+pub async fn materialize_live_queue_entries(
     database: &Database,
     user_id: i64,
     session_id: &str,
-    song_ids: &[String],
+    entries: &[(String, Option<String>)],
+    shuffle_indices_json: Option<&str>,
 ) -> crate::error::Result<()> {
     use entity::play_queues::Column as Q;
     let tx = database.conn().begin().await?;
@@ -1982,31 +1951,16 @@ pub async fn materialize_lazy_queue_entries(
         .filter(entity::play_queue_entries::Column::SessionId.eq(session_id))
         .exec(&tx)
         .await?;
-
-    const BATCH_SIZE: usize = 199;
-    for chunk_start in (0..song_ids.len()).step_by(BATCH_SIZE) {
-        let chunk_end = (chunk_start + BATCH_SIZE).min(song_ids.len());
-        let models: Vec<entity::play_queue_entries::ActiveModel> = song_ids[chunk_start..chunk_end]
-            .iter()
-            .enumerate()
-            .map(|(i, song_id)| entity::play_queue_entries::ActiveModel {
-                user_id: Set(user_id),
-                song_id: Set(song_id.clone()),
-                queue_position: Set((chunk_start + i) as i64),
-                entry_id: Set(Uuid::new_v4().to_string()),
-                source_entry_id: Set(None),
-                session_id: Set(session_id.to_string()),
-            })
-            .collect();
-        entity::play_queue_entries::Entity::insert_many(models)
-            .exec(&tx)
-            .await?;
-    }
+    insert_queue_entry_rows(&tx, user_id, session_id, entries).await?;
 
     entity::play_queues::Entity::update_many()
         .col_expr(Q::IsLazy, Expr::value(false))
-        .col_expr(Q::SongIdsJson, Expr::value(Option::<String>::None))
-        .col_expr(Q::TotalCount, Expr::value(song_ids.len() as i64))
+        .col_expr(Q::CurrentEntryKey, Expr::value(Option::<String>::None))
+        .col_expr(Q::ShuffleAnchorKey, Expr::value(Option::<String>::None))
+        .col_expr(
+            Q::ShuffleIndicesJson,
+            Expr::value(shuffle_indices_json.map(String::from)),
+        )
         .col_expr(Q::UpdatedAt, Expr::current_timestamp())
         .filter(Q::SessionId.eq(session_id))
         .exec(&tx)
@@ -2014,6 +1968,90 @@ pub async fn materialize_lazy_queue_entries(
 
     tx.commit().await?;
     Ok(())
+}
+
+/// Move a live queue's cursor to `current_index`, the entry `current_entry_key`.
+/// `position_ms` stays unless given.
+pub async fn update_live_queue_cursor(
+    database: &Database,
+    session_id: &str,
+    current_index: i64,
+    current_entry_key: Option<&str>,
+    position_ms: Option<i64>,
+) -> crate::error::Result<bool> {
+    use entity::play_queues::Column as Q;
+    let mut update = entity::play_queues::Entity::update_many()
+        .col_expr(Q::CurrentIndex, Expr::value(current_index))
+        .col_expr(
+            Q::CurrentEntryKey,
+            Expr::value(current_entry_key.map(String::from)),
+        )
+        .col_expr(Q::UpdatedAt, Expr::current_timestamp())
+        .col_expr(Q::Version, Expr::col(Q::Version).add(1i64))
+        .filter(Q::SessionId.eq(session_id));
+    if let Some(position_ms) = position_ms {
+        update = update.col_expr(Q::PositionMs, Expr::value(position_ms));
+    }
+    Ok(update.exec(database.conn()).await?.rows_affected > 0)
+}
+
+/// Shuffle state of a live queue: a seeded hash order that starts from
+/// `shuffle_anchor_key`, or the source order when `is_shuffled` is false.
+pub struct LiveShuffle<'a> {
+    pub is_shuffled: bool,
+    pub seed: Option<i64>,
+    pub anchor_key: Option<&'a str>,
+    pub current_index: i64,
+    pub current_entry_key: Option<&'a str>,
+    pub position_ms: i64,
+}
+
+pub async fn update_live_queue_shuffle(
+    database: &Database,
+    session_id: &str,
+    shuffle: LiveShuffle<'_>,
+    expected_version: Option<i64>,
+) -> crate::error::Result<bool> {
+    use entity::play_queues::Column as Q;
+    let mut update = entity::play_queues::Entity::update_many()
+        .col_expr(Q::IsShuffled, Expr::value(shuffle.is_shuffled))
+        .col_expr(Q::ShuffleSeed, Expr::value(shuffle.seed))
+        .col_expr(Q::ShuffleIndicesJson, Expr::value(Option::<String>::None))
+        .col_expr(
+            Q::ShuffleAnchorKey,
+            Expr::value(shuffle.anchor_key.map(String::from)),
+        )
+        .col_expr(Q::CurrentIndex, Expr::value(shuffle.current_index))
+        .col_expr(
+            Q::CurrentEntryKey,
+            Expr::value(shuffle.current_entry_key.map(String::from)),
+        )
+        .col_expr(Q::PositionMs, Expr::value(shuffle.position_ms))
+        .col_expr(Q::UpdatedAt, Expr::current_timestamp())
+        .col_expr(Q::Version, Expr::col(Q::Version).add(1i64))
+        .filter(Q::SessionId.eq(session_id));
+    if let Some(version) = expected_version {
+        update = update.filter(Q::Version.eq(version));
+    }
+    Ok(update.exec(database.conn()).await?.rows_affected > 0)
+}
+
+/// Sessions whose live queue reads this source.
+pub async fn live_queue_sessions_for_source(
+    database: &Database,
+    source_type: &str,
+    source_id: &str,
+) -> crate::error::Result<Vec<String>> {
+    use entity::play_queues::Column as Q;
+    Ok(entity::play_queues::Entity::find()
+        .select_only()
+        .column(Q::SessionId)
+        .filter(Q::IsLazy.eq(true))
+        .filter(Q::SourceType.eq(source_type))
+        .filter(Q::SourceId.eq(source_id))
+        .into_tuple::<String>()
+        .all(database.conn())
+        .await?)
 }
 
 /// One atomic queue edit across the source rows (`play_queue_entries`) and
@@ -2445,7 +2483,26 @@ fn directory_song_query(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn get_songs_by_directory_page(
+/// Directory sort fields a live queue can order by in SQL.
+pub fn directory_queue_sort_supported(sort_field: Option<&str>) -> bool {
+    matches!(
+        sort_field,
+        None | Some(
+            "name"
+                | "title"
+                | "artist"
+                | "album"
+                | "year"
+                | "duration"
+                | "size"
+                | "dateAdded"
+                | "created"
+        )
+    )
+}
+
+/// Songs of a directory in a directory page's order.
+fn ordered_directory_song_query(
     database: &Database,
     source_id: &str,
     user_id: i64,
@@ -2453,10 +2510,7 @@ pub async fn get_songs_by_directory_page(
     text_filter: Option<&str>,
     sort_field: Option<&str>,
     sort_dir: Option<&str>,
-    offset: usize,
-    limit: usize,
-) -> crate::error::Result<Vec<Song>> {
-    use crate::db::repo::scrobbles::{fetch_song_play_stats_rows, PlayStatsAggregation};
+) -> crate::error::Result<sea_orm::Select<entity::songs::Entity>> {
     use entity::songs::Column as Song;
 
     let (library_id, path_prefix) = parse_directory_source_id(source_id);
@@ -2522,31 +2576,59 @@ pub async fn get_songs_by_directory_page(
         ),
     };
 
-    let mut songs = query
-        .order_by_asc(Song::Id)
-        .offset(offset as u64)
-        .limit(limit as u64)
-        .into_model::<crate::db::models::Song>()
-        .all(database.conn())
-        .await?;
-    let song_ids = songs.iter().map(|song| song.id.clone()).collect::<Vec<_>>();
-    let stats = fetch_song_play_stats_rows(
-        database,
-        Some(user_id),
-        &song_ids,
-        PlayStatsAggregation::CountRows,
-    )
-    .await?;
-    let play_starts =
-        crate::db::repo::listening::fetch_song_play_starts_rows(database, Some(user_id), &song_ids)
-            .await?;
-    crate::db::repo::browse::apply_song_play_stats(&mut songs, stats, play_starts);
-    crate::db::repo::song_likes::attach_song_likes(database, user_id, &mut songs).await?;
-    crate::db::repo::listening::attach_song_listening_time(database, user_id, &mut songs).await?;
-    Ok(songs)
+    Ok(query.order_by_asc(Song::Id))
 }
 
-pub async fn count_songs_by_directory(
+/// Excludes songs the user disabled, as live queues do.
+fn without_disabled_songs(
+    query: sea_orm::Select<entity::songs::Entity>,
+    user_id: i64,
+) -> sea_orm::Select<entity::songs::Entity> {
+    let disabled = sea_orm::sea_query::Query::select()
+        .column(entity::disabled_songs::Column::SongId)
+        .from(entity::disabled_songs::Entity)
+        .and_where(Expr::col(entity::disabled_songs::Column::UserId).eq(user_id))
+        .to_owned();
+    query.filter(
+        Expr::col((entity::songs::Entity, entity::songs::Column::Id)).not_in_subquery(disabled),
+    )
+}
+
+/// Song ids of a live directory queue, `limit` from `offset` (all when
+/// `limit` is `None`).
+#[allow(clippy::too_many_arguments)]
+pub async fn directory_queue_song_ids(
+    database: &Database,
+    source_id: &str,
+    user_id: i64,
+    flat: bool,
+    text_filter: Option<&str>,
+    sort_field: Option<&str>,
+    sort_dir: Option<&str>,
+    offset: usize,
+    limit: Option<usize>,
+) -> crate::error::Result<Vec<String>> {
+    let query = ordered_directory_song_query(
+        database,
+        source_id,
+        user_id,
+        flat,
+        text_filter,
+        sort_field,
+        sort_dir,
+    )?;
+    let mut query = without_disabled_songs(query, user_id)
+        .select_only()
+        .column(entity::songs::Column::Id)
+        .offset(offset as u64);
+    if let Some(limit) = limit {
+        query = query.limit(limit as u64);
+    }
+    Ok(query.into_tuple::<String>().all(database.conn()).await?)
+}
+
+/// Number of songs in a live directory queue.
+pub async fn count_directory_queue_songs(
     database: &Database,
     source_id: &str,
     user_id: i64,
@@ -2554,16 +2636,17 @@ pub async fn count_songs_by_directory(
     text_filter: Option<&str>,
 ) -> crate::error::Result<u64> {
     let (library_id, path_prefix) = parse_directory_source_id(source_id);
-    Ok(directory_song_query(
+    let query = directory_song_query(
         database,
         user_id,
         library_id,
         path_prefix.as_deref(),
         flat,
         text_filter,
-    )
-    .count(database.conn())
-    .await?)
+    );
+    Ok(without_disabled_songs(query, user_id)
+        .count(database.conn())
+        .await?)
 }
 
 // ============================================================================

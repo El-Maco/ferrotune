@@ -21,22 +21,22 @@ use ferrotune::{
         ferrotune_update_preferences, get_album_list as ferrotune_get_album_list,
         get_continue_listening as ferrotune_get_continue_listening,
         get_forgotten_favorites as ferrotune_get_forgotten_favorites,
-        get_home as ferrotune_get_home, get_lazy_queue_count,
+        get_home as ferrotune_get_home,
         get_most_played_recently as ferrotune_get_most_played_recently,
         get_play_counts as ferrotune_get_play_counts,
         get_random_songs as ferrotune_get_random_songs,
         get_songs_by_genre as ferrotune_get_songs_by_genre, history as ferrotune_history,
         import_scrobbles as ferrotune_import_scrobbles,
         import_with_timestamps as ferrotune_import_with_timestamps, lastfm as ferrotune_lastfm,
-        materialize_lazy_queue_page, playlists as ferrotune_playlists,
+        playlists as ferrotune_playlists, queue_source_song_ids,
         smart_playlists as ferrotune_smart_playlists, start_queue as ferrotune_start_queue,
         AlbumListParams, AlbumListType, AppState, CheckDuplicateParams, ContinueListeningParams,
         FerrotuneScrobbleParams, ForgottenFavoritesParams, GetPlayCountsRequest, HomePageParams,
         ImportMode, ImportScrobbleEntry, ImportScrobblesRequest, ImportSongWithPlays,
         ImportWithTimestampsRequest, LogListeningRequest, MostPlayedRecentlyParams,
-        PeriodReviewQuery, PlayEvent, QsQuery, RandomSongsParams, SavePlayQueueRequest,
-        SessionManager, SetPreferenceRequest, SongsByGenreParams, StartQueueRequest,
-        UpdatePreferencesRequest,
+        PeriodReviewQuery, PlayEvent, QsQuery, QueueSourceRequest, RandomSongsParams,
+        SavePlayQueueRequest, SessionManager, SetPreferenceRequest, SongsByGenreParams,
+        StartQueueRequest, UpdatePreferencesRequest,
     },
     config::{CacheConfig, Config, DatabaseBackend, DatabaseConfig, MusicConfig, ServerConfig},
     db,
@@ -3623,44 +3623,10 @@ fn test_postgres_genres_indexes_and_starring_work() {
         assert_eq!(songs.len(), 2);
         assert!(songs.iter().any(|song| song.id == song_2));
 
-        let now = Utc::now();
-        let favorites_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "favorites".to_string(),
-            source_id: None,
-            source_name: Some("Favorites".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: None,
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let favorites_count = get_lazy_queue_count(&database, &favorites_queue, user.id)
-            .await
-            .expect("postgres favorites queue count should materialize");
-        assert_eq!(favorites_count, 2);
-
-        let favorites_page =
-            materialize_lazy_queue_page(&database, &favorites_queue, user.id, 0, 10)
-                .await
-                .expect("postgres favorites queue page should materialize");
-        assert_eq!(favorites_page.len(), 2);
-        assert!(favorites_page.iter().any(|song| song.id == song_1));
-        assert!(favorites_page.iter().any(|song| song.id == song_2));
+        let (favorites, _) = source_song_ids(&database, user.id, "favorites", None, None).await;
+        assert_eq!(favorites.len(), 2);
+        assert!(favorites.contains(&song_1));
+        assert!(favorites.contains(&song_2));
 
         starring::unstar_items(
             &database,
@@ -3692,74 +3658,8 @@ fn test_postgres_genres_indexes_and_starring_work() {
         assert_eq!(songs.len(), 1);
         assert_eq!(songs[0].id, song_1);
 
-        let favorites_count = get_lazy_queue_count(&database, &favorites_queue, user.id)
-            .await
-            .expect("postgres favorites queue count should shrink after unstar");
-        assert_eq!(favorites_count, 1);
-    });
-}
-
-#[test]
-fn test_postgres_explicit_song_id_queue_page_materializes_in_order() {
-    if !docker_available() {
-        eprintln!("Skipping PostgreSQL container test because Docker is unavailable");
-        return;
-    }
-
-    let container = Postgres::default()
-        .start()
-        .expect("postgres container should start");
-    let host = container
-        .get_host()
-        .expect("postgres container host should resolve");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .expect("postgres container port should resolve");
-    let config = postgres_config(&host.to_string(), port);
-
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime should initialize");
-    runtime.block_on(async move {
-        let database = db::create_pool(&config)
-            .await
-            .expect("postgres database pool should connect");
-        let (user, _artist_id, _album_id, song_1, song_2) =
-            seed_postgres_library_sample(&database).await;
-
-        let now = Utc::now();
-        let explicit_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "other".to_string(),
-            source_id: None,
-            source_name: Some("Explicit queue".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: None,
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: Some(2),
-            is_lazy: true,
-            song_ids_json: Some(
-                serde_json::to_string(&vec![song_2.clone(), song_1.clone()])
-                    .expect("song ids should serialize"),
-            ),
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let page = materialize_lazy_queue_page(&database, &explicit_queue, user.id, 0, 10)
-            .await
-            .expect("postgres explicit-id queue page should materialize");
-        assert_eq!(page.len(), 2);
-        assert_eq!(page[0].id, song_2);
-        assert_eq!(page[1].id, song_1);
+        let (favorites, _) = source_song_ids(&database, user.id, "favorites", None, None).await;
+        assert_eq!(favorites, vec![song_1]);
     });
 }
 
@@ -3816,19 +3716,20 @@ fn test_postgres_session_queue_queries_work() {
             &database,
             user.id,
             &session.id,
-            "other",
-            None,
-            Some("Integration queue"),
-            &[song_1.clone(), song_2.clone()],
-            None,
-            0,
-            false,
-            None,
-            None,
-            "off",
-            None,
-            None,
-            "postgres-container-test",
+            db::queries::NewQueue {
+                source_type: "other",
+                source_id: None,
+                source_name: Some("Integration queue"),
+                current_index: 0,
+                is_shuffled: false,
+                shuffle_seed: None,
+                shuffle_indices_json: None,
+                repeat_mode: "off",
+                filters_json: None,
+                sort_json: None,
+                changed_by: "postgres-container-test",
+            },
+            db::queries::NewQueueSource::Stored(&[(song_1.clone(), None), (song_2.clone(), None)]),
         )
         .await
         .expect("postgres queue creation should succeed");
@@ -3838,7 +3739,7 @@ fn test_postgres_session_queue_queries_work() {
             .expect("postgres queue lookup should succeed")
             .expect("postgres queue should exist after creation");
         assert_eq!(queue.current_index, 0);
-        assert_eq!(queue.total_count, Some(2));
+        assert!(!queue.is_lazy);
 
         let entries = db::queries::get_queue_entries_with_songs_by_session(&database, &session.id)
             .await
@@ -3958,17 +3859,6 @@ fn test_postgres_session_queue_queries_work() {
                 .expect("postgres repeat-mode update should succeed");
         assert!(updated_repeat);
 
-        let cached_ids_json = serde_json::to_string(&vec![song_2.clone(), song_1.clone()])
-            .expect("cached song ids should serialize");
-        let updated_song_ids = db::queries::update_queue_song_ids_by_session(
-            &database,
-            &session.id,
-            Some(&cached_ids_json),
-        )
-        .await
-        .expect("postgres song-id cache update should succeed");
-        assert!(updated_song_ids);
-
         let queue_after_updates =
             db::queries::get_play_queue_by_session(&database, &session.id, user.id)
                 .await
@@ -3976,10 +3866,6 @@ fn test_postgres_session_queue_queries_work() {
                 .expect("postgres queue should still exist after updates");
         assert!(queue_after_updates.is_shuffled);
         assert_eq!(queue_after_updates.repeat_mode, "all");
-        assert_eq!(
-            queue_after_updates.song_ids_json.as_deref(),
-            Some(cached_ids_json.as_str())
-        );
         assert_eq!(queue_after_updates.position_ms, 9_000);
         assert_eq!(
             queue_after_updates.version,
@@ -4163,43 +4049,15 @@ fn test_postgres_library_queue_materialization_works() {
         let (user, _artist_id, _album_id, song_1, song_2) =
             seed_postgres_library_sample(&database).await;
 
-        let now = Utc::now();
-        let library_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "library".to_string(),
-            source_id: None,
-            source_name: Some("Library".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: Some(
-                serde_json::json!({ "field": "trackNumber", "direction": "asc" }).to_string(),
-            ),
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let total = get_lazy_queue_count(&database, &library_queue, user.id)
-            .await
-            .expect("postgres library queue count should succeed");
-        assert_eq!(total, 2);
-
-        let page = materialize_lazy_queue_page(&database, &library_queue, user.id, 0, 10)
-            .await
-            .expect("postgres library queue page should materialize");
-        let page_ids: Vec<String> = page.into_iter().map(|song| song.id).collect();
+        let (page_ids, total) = source_song_ids(
+            &database,
+            user.id,
+            "library",
+            None,
+            Some(serde_json::json!({ "field": "trackNumber", "direction": "asc" })),
+        )
+        .await;
+        assert_eq!(total, Some(2));
         assert_eq!(page_ids, vec![song_1, song_2]);
     });
 }
@@ -4250,43 +4108,15 @@ fn test_postgres_playlist_queue_materialization_works() {
         .await
         .expect("postgres queue source playlist songs should be inserted");
 
-        let now = Utc::now();
-        let playlist_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "playlist".to_string(),
-            source_id: Some(playlist_id),
-            source_name: Some("Queue Source Playlist".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: Some(
-                serde_json::json!({ "field": "trackNumber", "direction": "asc" }).to_string(),
-            ),
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let total = get_lazy_queue_count(&database, &playlist_queue, user.id)
-            .await
-            .expect("postgres playlist queue count should succeed");
-        assert_eq!(total, 2);
-
-        let page = materialize_lazy_queue_page(&database, &playlist_queue, user.id, 0, 10)
-            .await
-            .expect("postgres playlist queue page should materialize");
-        let page_ids: Vec<String> = page.into_iter().map(|song| song.id).collect();
+        let (page_ids, total) = source_song_ids(
+            &database,
+            user.id,
+            "playlist",
+            Some(playlist_id),
+            Some(serde_json::json!({ "field": "trackNumber", "direction": "asc" })),
+        )
+        .await;
+        assert_eq!(total, Some(2));
         assert_eq!(page_ids, vec![song_1, song_2]);
     });
 }
@@ -4330,41 +4160,8 @@ fn test_postgres_history_queue_materialization_works() {
         .await
         .expect("postgres extra history scrobble insert should succeed");
 
-        let now = Utc::now();
-        let history_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "history".to_string(),
-            source_id: None,
-            source_name: Some("History".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: None,
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
 
-        let total = get_lazy_queue_count(&database, &history_queue, user.id)
-            .await
-            .expect("postgres history queue count should succeed");
-        assert_eq!(total, 2);
-
-        let page = materialize_lazy_queue_page(&database, &history_queue, user.id, 0, 10)
-            .await
-            .expect("postgres history queue page should materialize");
-        let page_ids: Vec<String> = page.into_iter().map(|song| song.id).collect();
+        let (page_ids, _) = source_song_ids(&database, user.id, "history", None, None).await;
         assert_eq!(page_ids, vec![song_1, song_2]);
     });
 }
@@ -4402,59 +4199,28 @@ fn test_postgres_directory_queue_materialization_works() {
             .expect("seeded postgres library should expose one music folder")
             .id;
 
-        let now = Utc::now();
-        let directory_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "directory".to_string(),
-            source_id: Some(format!("{library_id}:Artist")),
-            source_name: Some("Artist directory".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: None,
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let total = get_lazy_queue_count(&database, &directory_queue, user.id)
-            .await
-            .expect("postgres directory queue count should succeed");
-        assert_eq!(total, 2);
-
-        let page = materialize_lazy_queue_page(&database, &directory_queue, user.id, 0, 10)
-            .await
-            .expect("postgres directory queue page should materialize");
-        let page_ids: Vec<String> = page.into_iter().map(|song| song.id).collect();
+        let directory_id = format!("{library_id}:Artist");
+        let (page_ids, total) = source_song_ids(
+            &database,
+            user.id,
+            "directory",
+            Some(directory_id.clone()),
+            None,
+        )
+        .await;
+        assert_eq!(total, Some(2));
         assert_eq!(page_ids, vec![song_1.clone(), song_2.clone()]);
 
-        let directory_flat_queue = db::models::PlayQueue {
-            source_type: "directoryFlat".to_string(),
-            source_id: Some(format!("{library_id}:Artist")),
-            source_name: Some("Artist directory flat".to_string()),
-            ..directory_queue
-        };
-
-        let total = get_lazy_queue_count(&database, &directory_flat_queue, user.id)
-            .await
-            .expect("postgres flat directory queue count should succeed");
-        assert_eq!(total, 0);
-
-        let page = materialize_lazy_queue_page(&database, &directory_flat_queue, user.id, 0, 10)
-            .await
-            .expect("postgres flat directory queue page should materialize");
-        assert!(page.is_empty());
+        let (page_ids, total) = source_song_ids(
+            &database,
+            user.id,
+            "directoryFlat",
+            Some(directory_id),
+            None,
+        )
+        .await;
+        assert_eq!(total, Some(0));
+        assert!(page_ids.is_empty());
     });
 }
 
@@ -5504,51 +5270,6 @@ fn test_postgres_most_played_recently_start_queue_uses_tracks() {
             .expect("postgres queue lookup after forgotten-favorites start_queue should succeed")
             .expect("postgres queue should exist after forgotten-favorites start_queue");
         assert_eq!(queue.source_type, "forgottenFavorites".to_string());
-
-        let now = Utc::now();
-        let forgotten_favorites_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "forgottenFavorites".to_string(),
-            source_id: None,
-            source_name: Some("Forgotten Favorites".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: Some(
-                serde_json::json!({ "seed": 0 }).to_string(),
-            ),
-            sort_json: None,
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let total = get_lazy_queue_count(&database, &forgotten_favorites_queue, user.id)
-            .await
-            .expect("postgres forgotten-favorites lazy queue count should materialize");
-        assert_eq!(total, 1);
-
-        let page = materialize_lazy_queue_page(
-            &database,
-            &forgotten_favorites_queue,
-            user.id,
-            0,
-            10,
-        )
-        .await
-        .expect("postgres forgotten-favorites lazy queue page should materialize");
-        assert_eq!(page.len(), 1);
-        assert_eq!(page[0].id, song_2);
     });
 }
 
@@ -5578,42 +5299,16 @@ fn test_postgres_search_queue_materialization_works() {
         let (user, _artist_id, _album_id, _song_1, song_2) =
             seed_postgres_library_sample(&database).await;
 
-        let now = Utc::now();
-        let search_queue = db::models::PlayQueue {
-            user_id: user.id,
-            source_type: "search".to_string(),
-            source_id: Some("closing".to_string()),
-            source_name: Some("Search".to_string()),
-            current_index: 0,
-            position_ms: 0,
-            is_shuffled: false,
-            shuffle_seed: None,
-            shuffle_indices_json: None,
-            repeat_mode: "off".to_string(),
-            filters_json: None,
-            sort_json: Some(serde_json::json!({ "field": "name", "direction": "asc" }).to_string()),
-            created_at: now,
-            updated_at: now,
-            changed_by: "postgres-container-test".to_string(),
-            total_count: None,
-            is_lazy: true,
-            song_ids_json: None,
-            instance_id: None,
-            session_id: None,
-            version: 0,
-            source_api: "ferrotune".to_string(),
-        };
-
-        let total = get_lazy_queue_count(&database, &search_queue, user.id)
-            .await
-            .expect("postgres search queue count should succeed");
-        assert_eq!(total, 1);
-
-        let page = materialize_lazy_queue_page(&database, &search_queue, user.id, 0, 10)
-            .await
-            .expect("postgres search queue page should materialize");
-        let page_ids: Vec<String> = page.into_iter().map(|song| song.id).collect();
-        assert_eq!(page_ids, vec![song_2]);
+        let (page_ids, total) = source_song_ids(
+            &database,
+            user.id,
+            "search",
+            Some("closing".to_string()),
+            Some(serde_json::json!({ "field": "name", "direction": "asc" })),
+        )
+        .await;
+        assert_eq!(total, Some(1));
+        assert_eq!(page_ids.first(), Some(&song_2));
     });
 }
 
@@ -5687,7 +5382,7 @@ fn test_postgres_search_queue_materialization_includes_fuzzy_supplements() {
         };
 
         let songs = ferrotune::api::common::search::search_songs_for_queue(
-            &database, user.id, "pening", &params, None, None,
+            &database, user.id, "pening", &params,
         )
         .await
         .expect("postgres fuzzy queue materialization should succeed");
@@ -7692,4 +7387,26 @@ fn test_postgres_get_song_play_count_and_last_uses_sum_and_submission_filter() {
             "last_played must be None when all played_at are NULL"
         );
     });
+}
+
+/// Song ids a queue source plays and, for a live source, its count.
+async fn source_song_ids(
+    database: &db::Database,
+    user_id: i64,
+    source_type: &str,
+    source_id: Option<String>,
+    sort: Option<serde_json::Value>,
+) -> (Vec<String>, Option<usize>) {
+    queue_source_song_ids(
+        database,
+        user_id,
+        &QueueSourceRequest {
+            source_type: source_type.to_string(),
+            source_id,
+            filters: None,
+            sort,
+        },
+    )
+    .await
+    .expect("postgres queue source should load")
 }

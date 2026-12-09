@@ -46,23 +46,29 @@ pub async fn save_play_queue(
     // Find current index from current song ID
     let current_index = find_current_index(&request.song_ids, request.current.as_deref());
 
+    let entries: Vec<(String, Option<String>)> = request
+        .song_ids
+        .iter()
+        .map(|song_id| (song_id.clone(), None))
+        .collect();
     crate::db::queries::create_queue_for_session(
         &state.database,
         user.user_id,
         &session_id,
-        "other",
-        None,
-        None,
-        &request.song_ids,
-        None,
-        current_index,
-        false,
-        None,
-        None,
-        "off",
-        None,
-        None,
-        "ferrotune",
+        crate::db::queries::NewQueue {
+            source_type: "other",
+            source_id: None,
+            source_name: None,
+            current_index,
+            is_shuffled: false,
+            shuffle_seed: None,
+            shuffle_indices_json: None,
+            repeat_mode: "off",
+            filters_json: None,
+            sort_json: None,
+            changed_by: "ferrotune",
+        },
+        crate::db::queries::NewQueueSource::Stored(&entries),
     )
     .await?;
 

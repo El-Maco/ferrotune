@@ -1207,6 +1207,71 @@ pub async fn page_playlist_entries(
     })
 }
 
+/// A playable playlist entry as a queue reads it.
+#[derive(Debug, Clone, sea_orm::FromQueryResult)]
+pub struct PlaylistQueueEntry {
+    pub position: i64,
+    pub song_id: String,
+    pub entry_id: Option<String>,
+}
+
+/// The songs a playlist view plays: playable entries (song present, library
+/// enabled) in the view's order and filter, without songs the user disabled.
+fn playlist_queue_select(
+    playlist_id: &str,
+    user_id: i64,
+    options: &PlaylistEntryPageOptions,
+) -> sea_orm::Select<entity::playlist_songs::Entity> {
+    use entity::music_folders::Column as Folder;
+    use entity::playlist_songs::Column as Entry;
+
+    let disabled = sea_orm::sea_query::Query::select()
+        .column(entity::disabled_songs::Column::SongId)
+        .from(entity::disabled_songs::Entity)
+        .and_where(Expr::col(entity::disabled_songs::Column::UserId).eq(user_id))
+        .to_owned();
+    playlist_entry_select(playlist_id, options)
+        .filter(Entry::SongId.is_not_null())
+        .filter(entity::songs::Column::Id.is_not_null())
+        .filter(Folder::Enabled.eq(true))
+        .filter(
+            Expr::col((entity::playlist_songs::Entity, Entry::SongId)).not_in_subquery(disabled),
+        )
+}
+
+/// `options.limit` entries of a playlist view's queue from `options.offset`.
+pub async fn playlist_queue_entries(
+    database: &Database,
+    playlist_id: &str,
+    user_id: i64,
+    options: &PlaylistEntryPageOptions,
+) -> Result<Vec<PlaylistQueueEntry>> {
+    use entity::playlist_songs::Column as Entry;
+    let query = playlist_queue_select(playlist_id, user_id, options);
+    Ok(order_playlist_entry_query(database, query, options)
+        .select_only()
+        .column(Entry::Position)
+        .column(Entry::SongId)
+        .column(Entry::EntryId)
+        .offset(options.offset)
+        .limit(options.limit)
+        .into_model::<PlaylistQueueEntry>()
+        .all(database.conn())
+        .await?)
+}
+
+/// Number of songs a playlist view plays.
+pub async fn count_playlist_queue_entries(
+    database: &Database,
+    playlist_id: &str,
+    user_id: i64,
+    options: &PlaylistEntryPageOptions,
+) -> Result<u64> {
+    Ok(playlist_queue_select(playlist_id, user_id, options)
+        .count(database.conn())
+        .await?)
+}
+
 pub async fn playlist_entry_totals(
     database: &Database,
     playlist_id: &str,

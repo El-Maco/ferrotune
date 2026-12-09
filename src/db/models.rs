@@ -593,12 +593,9 @@ pub struct PlayQueue {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub changed_by: String,
-    /// Total count of songs in the queue (for lazy queues)
-    pub total_count: Option<i64>,
-    /// Whether this queue uses lazy materialization
+    /// A live queue reads its source list on demand instead of storing rows
+    /// (see `api::queue_live`).
     pub is_lazy: bool,
-    /// Explicit song IDs for non-reconstructable queues (history, custom)
-    pub song_ids_json: Option<String>,
     /// Unique identifier for this queue instance (UUID, generated on each queue start)
     pub instance_id: Option<String>,
     /// Playback session this queue belongs to
@@ -607,6 +604,11 @@ pub struct PlayQueue {
     pub version: i64,
     /// Which runtime surface created this queue.
     pub source_api: String,
+    /// Live queues: key of the playing entry (playlist entry id or song id),
+    /// so the cursor follows it when the source list shifts.
+    pub current_entry_key: Option<String>,
+    /// Live shuffled queues: key of the entry the shuffle starts from.
+    pub shuffle_anchor_key: Option<String>,
 }
 
 impl PlayQueue {
@@ -623,13 +625,6 @@ impl PlayQueue {
     /// Parse shuffle indices from JSON
     pub fn shuffle_indices(&self) -> Option<Vec<usize>> {
         self.shuffle_indices_json
-            .as_ref()
-            .and_then(|json| serde_json::from_str(json).ok())
-    }
-
-    /// Parse song IDs from JSON (for explicit ID queues)
-    pub fn parse_song_ids(&self) -> Option<Vec<String>> {
-        self.song_ids_json
             .as_ref()
             .and_then(|json| serde_json::from_str(json).ok())
     }

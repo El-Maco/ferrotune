@@ -31,10 +31,7 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub changed_by: String,
-    pub total_count: Option<i64>,
     pub is_lazy: bool,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub song_ids_json: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub instance_id: Option<String>,
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
@@ -42,6 +39,10 @@ pub struct Model {
     pub version: i64,
     #[sea_orm(column_type = "Text")]
     pub source_api: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub current_entry_key: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub shuffle_anchor_key: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -731,6 +731,8 @@ pub async fn reorder_playlist_songs(
 
     tx.commit().await?;
 
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -808,6 +810,8 @@ pub async fn match_missing_entry(
         return Err(Error::NotFound("Entry not found".to_string()).into());
     }
 
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -883,6 +887,8 @@ pub async fn unmatch_entry(
         return Err(Error::NotFound("Entry not found".to_string()).into());
     }
 
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -955,6 +961,8 @@ pub async fn batch_match_entries(
         crate::db::queries::batch_match_entries(&state.database, &playlist_id, &matches).await?;
 
     let total = matches.len() as i32;
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(Json(BatchMatchEntriesResponse {
         matched_count: success_count as i32,
         failed_count: total - success_count as i32,
@@ -1068,6 +1076,8 @@ pub async fn move_playlist_entry(
     .await?;
 
     tx.commit().await?;
+
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2085,6 +2095,8 @@ pub async fn delete_playlist(
     // Delete the playlist (cascade should handle entries)
     crate::db::queries::delete_playlist(&state.database, &playlist_id).await?;
 
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2140,6 +2152,8 @@ pub async fn add_playlist_songs(
 
     add_entries_to_playlist(&state.database, &playlist_id, &entries).await?;
 
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2191,6 +2205,8 @@ pub async fn remove_playlist_songs(
         .map(|index| index as u32)
         .collect();
     crate::db::queries::remove_songs_by_position(&state.database, &playlist_id, &indexes).await?;
+
+    crate::api::queue::notify_live_playlist_queues(&state, &playlist_id).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
