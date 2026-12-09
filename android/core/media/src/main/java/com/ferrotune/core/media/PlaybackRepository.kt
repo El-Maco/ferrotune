@@ -131,6 +131,14 @@ class PlaybackRepository @Inject constructor(
     suspend fun applyRemoteCommand(action: String, positionMs: Long?, currentIndex: Int?) =
         awaitService().applyRemoteCommand(action, positionMs, currentIndex)
 
+    /** See [PlaybackService.reportCastListening]. */
+    internal suspend fun reportCastListening(update: NativeListeningUpdate) =
+        awaitService().reportCastListening(update)
+
+    /** See [PlaybackService.reportCastScrobble]. */
+    internal suspend fun reportCastScrobble(songId: String, timestampMs: Long) =
+        awaitService().reportCastScrobble(songId, timestampMs)
+
     suspend fun play() = awaitService().play()
 
     suspend fun pause() = awaitService().pause()

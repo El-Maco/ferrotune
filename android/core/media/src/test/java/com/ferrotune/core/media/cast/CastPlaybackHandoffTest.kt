@@ -87,6 +87,19 @@ class CastPlaybackHandoffTest {
         override suspend fun resyncFromServer() {
             resyncs++
         }
+
+        data class Listening(val songId: String, val startedAtMs: Long, val durationSeconds: Long, val skipped: Boolean)
+
+        val listening = mutableListOf<Listening>()
+        val scrobbles = mutableListOf<String>()
+
+        override suspend fun reportCastListening(songId: String, startedAtMs: Long, durationSeconds: Long, skipped: Boolean) {
+            listening += Listening(songId, startedAtMs, durationSeconds, skipped)
+        }
+
+        override suspend fun reportCastScrobble(songId: String, timestampMs: Long) {
+            scrobbles += songId
+        }
     }
 
     private class FakeSessionApi(val queue: FakeQueue) : FakeFerrotuneApi() {
@@ -148,11 +161,16 @@ class CastPlaybackHandoffTest {
             keepAlive,
             UnconfinedTestDispatcher(scope.testScheduler),
             { scope.testScheduler.currentTime },
+            { WALL_CLOCK_START + scope.testScheduler.currentTime },
             { _, _, _, _ -> },
         ).also { it.start() }
     }
 
     private val receiver = castClientId(TEST_CLIENT_ID)
+
+    private companion object {
+        const val WALL_CLOCK_START = 1_700_000_000_000L
+    }
 
     private val phonePlaying = PlaybackState(
         sessionId = "session-1",
@@ -541,6 +559,99 @@ class CastPlaybackHandoffTest {
             assertFalse(harness.route.isCasting.value)
         } finally {
             harness.handoff.stop()
+        }
+    }
+
+    @Test
+    fun `plays on the receiver record listening time and scrobbles at track changes`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, durationMs = 200_000)
+            runCurrent()
+            val startedAt = WALL_CLOCK_START + testScheduler.currentTime
+            advanceTimeBy(150_000)
+            // The receiver moves on by itself; statuses come only on changes.
+            harness.cast.playItem(11, durationMs = 180_000)
+            runCurrent()
+
+            val play = harness.playback.listening.single()
+            assertEquals("s12", play.songId)
+            assertEquals(startedAt, play.startedAtMs)
+            assertEquals(150L, play.durationSeconds)
+            assertFalse(play.skipped)
+            assertEquals(listOf("s12"), harness.playback.scrobbles)
+        }
+    }
+
+    @Test
+    fun `a late status counts no more than the rest of the track`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, positionMs = 170_000, durationMs = 200_000)
+            runCurrent()
+            // The phone slept through the track change.
+            advanceTimeBy(600_000)
+            harness.cast.playItem(11, durationMs = 180_000)
+            runCurrent()
+
+            assertEquals(30L, harness.playback.listening.single().durationSeconds)
+            assertTrue(harness.playback.scrobbles.isEmpty())
+        }
+    }
+
+    @Test
+    fun `pausing records the time so far and the play continues after resuming`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, durationMs = 200_000)
+            runCurrent()
+            advanceTimeBy(40_000)
+            harness.cast.playItem(10, positionMs = 40_000, isPlaying = false, durationMs = 200_000)
+            runCurrent()
+            assertEquals(listOf(40L), harness.playback.listening.map { it.durationSeconds })
+
+            advanceTimeBy(300_000)
+            harness.cast.playItem(10, positionMs = 40_000, durationMs = 200_000)
+            runCurrent()
+            advanceTimeBy(80_000)
+            harness.cast.playItem(10, positionMs = 120_000, isPlaying = false, durationMs = 200_000)
+            runCurrent()
+
+            val (first, second) = harness.playback.listening
+            assertEquals(first.startedAtMs, second.startedAtMs)
+            assertEquals(120L, second.durationSeconds)
+            assertEquals(listOf("s12"), harness.playback.scrobbles)
+        }
+    }
+
+    @Test
+    fun `skipping from the phone marks the play skipped`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(10, durationMs = 200_000)
+            harness.playback.events.emit(SessionEvent.OwnerChanged(ownerClientId = receiver, ownerClientName = CAST_CLIENT_NAME, resumePlayback = false, positionMs = null))
+            runCurrent()
+            advanceTimeBy(20_000)
+            harness.playback.events.emit(SessionEvent.PlaybackCommand("next", clientId = null, positionMs = null, currentIndex = null))
+            runCurrent()
+            harness.cast.playItem(11, durationMs = 180_000)
+            runCurrent()
+
+            val play = harness.playback.listening.single()
+            assertEquals(20L, play.durationSeconds)
+            assertTrue(play.skipped)
+            assertTrue(harness.playback.scrobbles.isEmpty())
+        }
+    }
+
+    @Test
+    fun `ending the Cast session records the play in progress`() = runTest {
+        casting { harness ->
+            harness.cast.playItem(12, durationMs = 200_000)
+            runCurrent()
+            advanceTimeBy(120_000)
+            harness.cast.disconnect()
+            runCurrent()
+
+            // Reports of one play may repeat (the server keeps one session per play).
+            assertEquals(setOf(120L), harness.playback.listening.map { it.durationSeconds }.toSet())
+            assertEquals(listOf("s14"), harness.playback.scrobbles)
         }
     }
 }

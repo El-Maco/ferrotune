@@ -320,6 +320,12 @@ class PlaybackSessionStarter @Inject constructor(
 
     override suspend fun pauseLocal() = repository.pause()
 
+    override suspend fun reportCastListening(songId: String, startedAtMs: Long, durationSeconds: Long, skipped: Boolean) =
+        repository.reportCastListening(NativeListeningUpdate(songId, startedAtMs, durationSeconds, skipped))
+
+    override suspend fun reportCastScrobble(songId: String, timestampMs: Long) =
+        repository.reportCastScrobble(songId, timestampMs)
+
     override suspend fun castQueueRange(offset: Int, limit: Int): CastQueueSlice =
         repository.castQueueRange(offset, limit)
 

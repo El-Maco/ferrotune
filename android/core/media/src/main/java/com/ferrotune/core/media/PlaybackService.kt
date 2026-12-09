@@ -3279,6 +3279,21 @@ class PlaybackService : MediaSessionService() {
     private fun flushPendingScrobble() {
         val scrobble = pendingScrobble ?: return
         pendingScrobble = null
+        storeScrobble(scrobble)
+    }
+
+    /**
+     * Listening time of a play on the Cast receiver ([CastListeningTracker]):
+     * kept in the same outbox as local plays, so it survives offline spells.
+     */
+    internal fun reportCastListening(update: NativeListeningUpdate) = reportListening(update)
+
+    /** A play on the Cast receiver reached the scrobble threshold. */
+    internal fun reportCastScrobble(songId: String, timestampMs: Long) {
+        storeScrobble(PendingScrobble(songId, timestampMs, queueSourceType, queueSourceId))
+    }
+
+    private fun storeScrobble(scrobble: PendingScrobble) {
         val config = apiClient.getSessionConfigSnapshot() ?: return
         val body = JSONObject()
             .put("id", scrobble.songId)

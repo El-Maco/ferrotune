@@ -96,11 +96,12 @@ class FakeCastSession : CastSessionPort {
     }
 
     /** The receiver plays its queue item at [index] (an index into [receiverQueue]). */
-    fun playItem(index: Int, positionMs: Long = 0, isPlaying: Boolean = true) {
+    fun playItem(index: Int, positionMs: Long = 0, isPlaying: Boolean = true, durationMs: Long = 0) {
         val item = receiverQueue[index]
         status.value = CastMediaStatus(
             isPlaying = isPlaying,
             positionMs = positionMs,
+            durationMs = durationMs,
             songId = item.songId,
             queuePosition = item.position,
             title = item.title,

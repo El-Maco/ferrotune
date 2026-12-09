@@ -17,6 +17,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Client name the server and every client use for Cast receivers. */
@@ -108,6 +110,16 @@ interface CastHandoffPlayback {
 
     /** Reloads the local engine, paused, at the server's current track and position. */
     suspend fun resyncFromServer()
+
+    /**
+     * Records listening time of one play on the receiver; [startedAtMs] (wall
+     * clock) with the song identifies the play, so a repeated report updates it.
+     * Kept on the device until the server has it, like local plays.
+     */
+    suspend fun reportCastListening(songId: String, startedAtMs: Long, durationSeconds: Long, skipped: Boolean)
+
+    /** Records a scrobble of a play on the receiver. */
+    suspend fun reportCastScrobble(songId: String, timestampMs: Long)
 }
 
 /** Whether this phone is casting. Queue starts then play on the receiver instead of the phone. */
@@ -136,6 +148,9 @@ class CastRoute @Inject constructor() {
  * - It reports the receiver's track, play state and seeks when they change,
  *   not on a timer, and reclaims the session when the server dropped it while
  *   the receiver kept playing (an idle owner is cleared after 10 minutes).
+ * - It records the receiver's plays (listening time and scrobbles) with
+ *   [CastListeningTracker]: the phone's own engine is paused meanwhile, so
+ *   nothing else would.
  * - When another device takes playback over, it stops the receiver and ends
  *   the Cast session. When the Cast session ends otherwise, it hands the
  *   session back to this phone, paused where the receiver stopped.
@@ -153,6 +168,7 @@ class CastPlaybackHandoff internal constructor(
     private val keepAlive: CastKeepAlive,
     dispatcher: CoroutineDispatcher,
     private val clock: () -> Long,
+    private val wallClock: () -> Long,
     private val log: (level: String, event: String, message: String, fields: Map<String, Any?>) -> Unit,
 ) {
     @Inject
@@ -172,6 +188,7 @@ class CastPlaybackHandoff internal constructor(
         keepAlive,
         Dispatchers.Main.immediate,
         { SystemClock.elapsedRealtime() },
+        System::currentTimeMillis,
         { level, event, message, fields ->
             if (level == "warn") {
                 NativeAudioLogger.warn(TAG, event, message, fields)
@@ -217,16 +234,40 @@ class CastPlaybackHandoff internal constructor(
         val local = playback.state.first { it.sessionId != null }
         val sessionId = local.sessionId ?: return
         val myClientId = accounts.clientId()
+        val listening = CastListeningTracker(elapsedClock = clock, wallClock = wallClock)
         route.setCasting(true)
         keepAlive.start(cast.state.value.deviceName)
         try {
             coroutineScope {
-                ReceiverSession(this, sessionId, myClientId).run(local)
+                ReceiverSession(this, sessionId, myClientId, listening).run(local)
             }
         } finally {
             route.setCasting(false)
             keepAlive.stop()
+            // The Cast session ended: the play in progress is over.
+            withContext(NonCancellable) { reportPlays(listening.finish()) }
         }
+    }
+
+    private suspend fun reportPlays(reports: CastPlayReports) {
+        if (reports.isEmpty) return
+        val result = runCatching {
+            reports.listening.forEach {
+                playback.reportCastListening(it.songId, it.startedAtMs, it.durationSeconds, it.skipped)
+            }
+            reports.scrobbles.forEach { playback.reportCastScrobble(it.songId, it.timestampMs) }
+        }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        log(
+            if (result.isSuccess) "info" else "warn",
+            "cast_play_reported",
+            "Recorded the receiver's plays",
+            mapOf(
+                "listening" to reports.listening.size,
+                "scrobbles" to reports.scrobbles.size,
+                "error" to result.exceptionOrNull()?.toString(),
+            ),
+        )
     }
 
     /** One Cast session's state; lives until the session ends (its scope is cancelled). */
@@ -234,6 +275,7 @@ class CastPlaybackHandoff internal constructor(
         private val scope: CoroutineScope,
         private val sessionId: String,
         private val myClientId: String,
+        private val listening: CastListeningTracker,
     ) {
         private val receiverId = castClientId(myClientId)
         private val queueOps = Mutex()
@@ -380,10 +422,17 @@ class CastPlaybackHandoff internal constructor(
             when (command.action) {
                 "play" -> cast.play()
                 "pause", "stop" -> cast.pause()
-                "next" -> cast.next()
-                "previous" -> cast.previous()
+                "next" -> {
+                    listening.markSkipped()
+                    cast.next()
+                }
+                "previous" -> {
+                    listening.markSkipped()
+                    cast.previous()
+                }
                 "seek" -> command.positionMs?.let(cast::seek)
                 "playAtIndex" -> command.currentIndex?.let { index ->
+                    listening.markSkipped()
                     launchQueueOp("play at index") {
                         updatePosition(index, 0)
                         reloadFromServer("play at index", startPositionMs = 0)
@@ -393,6 +442,7 @@ class CastPlaybackHandoff internal constructor(
         }
 
         private suspend fun onStatus(status: CastMediaStatus) {
+            reportPlays(listening.onStatus(status))
             if (status.songId == null) return
             lastStatus = status
             ensureOwned(status)
