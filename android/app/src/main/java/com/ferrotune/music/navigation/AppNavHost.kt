@@ -1,12 +1,5 @@
 package com.ferrotune.music.navigation
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +43,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -265,8 +257,10 @@ private fun FerrotuneAppContent(
                 exitTransition = { defaultExitTransition() },
                 popEnterTransition = { defaultPopEnterTransition() },
                 popExitTransition = { defaultPopExitTransition() },
+                predictivePopEnterTransition = { predictivePopEnterTransition() },
+                predictivePopExitTransition = { swipeEdge -> predictivePopExitTransition(swipeEdge) },
             ) {
-                composable(Routes.LOGIN) {
+                screen(Routes.LOGIN) {
                     LoginScreen(
                         onLoggedIn = {
                             navController.navigate(Routes.HOME) {
@@ -275,7 +269,7 @@ private fun FerrotuneAppContent(
                         },
                     )
                 }
-                composable(Routes.HOME) {
+                screen(Routes.HOME) {
                     HomeScreen(
                         accounts = state.accounts,
                         activeAccountId = state.activeAccount?.id,
@@ -295,7 +289,7 @@ private fun FerrotuneAppContent(
                         accountMenuExtra = { PlaybackClientsMenuSection() },
                     )
                 }
-                composable(
+                screen(
                     route = Routes.HOME_SECTION,
                     arguments = listOf(navArgument("sectionId") { type = NavType.StringType }),
                 ) {
@@ -304,10 +298,10 @@ private fun FerrotuneAppContent(
                         onOpenLink = navController::openHomeLink,
                     )
                 }
-                composable(Routes.LIBRARY) {
+                screen(Routes.LIBRARY) {
                     LibraryScreen()
                 }
-                composable(Routes.PLAYLISTS) {
+                screen(Routes.PLAYLISTS) {
                     PlaylistsScreen(
                         onOpenPlaylist = { navController.navigate(Routes.playlist(it)) },
                         onOpenSmartPlaylist = {
@@ -318,52 +312,52 @@ private fun FerrotuneAppContent(
                         },
                     )
                 }
-                composable(Routes.SEARCH) {
+                screen(Routes.SEARCH) {
                     SearchScreen()
                 }
-                composable(Routes.FAVORITES) {
+                screen(Routes.FAVORITES) {
                     FavoritesScreen(onBack = { navController.popBackStack() })
                 }
-                composable(Routes.HISTORY) {
+                screen(Routes.HISTORY) {
                     HistoryScreen(
                         onBack = { navController.popBackStack() },
                         onOpenActivity = { navController.navigate(Routes.LISTENING_ACTIVITY) },
                     )
                 }
-                composable(Routes.LISTENING_ACTIVITY) {
+                screen(Routes.LISTENING_ACTIVITY) {
                     ListeningActivityScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.ALBUM,
                     arguments = listOf(navArgument("albumId") { type = NavType.StringType }),
                 ) {
                     AlbumDetailScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.ARTIST,
                     arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
                 ) {
                     ArtistDetailScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.GENRE,
                     arguments = listOf(navArgument("genre") { type = NavType.StringType }),
                 ) {
                     GenreDetailScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.SONG_RADIO,
                     arguments = listOf(navArgument("songId") { type = NavType.StringType }),
                 ) {
                     SongRadioScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.PLAYLIST,
                     arguments = listOf(navArgument("playlistId") { type = NavType.StringType }),
                 ) {
                     PlaylistDetailScreen(onBack = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.SMART_PLAYLIST,
                     arguments = listOf(
                         navArgument("smartPlaylistId") { type = NavType.StringType },
@@ -379,7 +373,7 @@ private fun FerrotuneAppContent(
                         },
                     )
                 }
-                composable(
+                screen(
                     route = Routes.SMART_PLAYLIST_EDITOR,
                     arguments = listOf(
                         navArgument("smartPlaylistId") {
@@ -391,10 +385,10 @@ private fun FerrotuneAppContent(
                 ) {
                     SmartPlaylistEditorScreen(onDone = { navController.popBackStack() })
                 }
-                composable(Routes.DOWNLOADS) {
+                screen(Routes.DOWNLOADS) {
                     DownloadsScreen(onBack = { navController.popBackStack() })
                 }
-                composable(Routes.SETTINGS) {
+                screen(Routes.SETTINGS) {
                     SettingsScreen(
                         accountLabel = state.activeAccount?.label,
                         serverUrl = state.activeAccount?.serverUrl,
@@ -415,10 +409,10 @@ private fun FerrotuneAppContent(
                         },
                     )
                 }
-                composable(Routes.HOME_LAYOUT_SETTINGS) {
+                screen(Routes.HOME_LAYOUT_SETTINGS) {
                     HomeLayoutSettingsScreen(onBack = { navController.popBackStack() })
                 }
-                composable(Routes.STATS) {
+                screen(Routes.STATS) {
                     ProfileScreen(
                         onBack = { navController.popBackStack() },
                         onOpenReview = { navController.navigate(Routes.REVIEW) },
@@ -431,7 +425,7 @@ private fun FerrotuneAppContent(
                         },
                     )
                 }
-                composable(Routes.REVIEW) {
+                screen(Routes.REVIEW) {
                     ReviewScreen(onBack = { navController.popBackStack() })
                 }
             }
@@ -487,18 +481,6 @@ private fun FerrotuneAppContent(
         )
     }
 }
-
-private fun defaultEnterTransition(): EnterTransition =
-    fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 14 }
-
-private fun defaultExitTransition(): ExitTransition =
-    fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { -it / 14 }
-
-private fun defaultPopEnterTransition(): EnterTransition =
-    fadeIn(tween(220)) + slideInHorizontally(tween(220)) { -it / 14 }
-
-private fun defaultPopExitTransition(): ExitTransition =
-    fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { it / 14 }
 
 internal fun androidx.navigation.NavHostController.navigateTopLevel(route: String) {
     // Match the web client's bottom nav: each tab opens at its root, replacing
